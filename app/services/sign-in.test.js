@@ -323,6 +323,11 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
       });
     }
 
+    await request('/v6/expert-assessment/decision?reference=E-XPT-001');
+    await postForm('/v6/expert-assessment/decision-handler', { 'expert-decision': 'Grant' });
+    const differentCaseDecision = await (await request('/v6/expert-assessment/decision?reference=A-APP-002')).text();
+    assert.doesNotMatch(differentCaseDecision, /name="expert-decision"[^>]*checked/);
+
     for (const [reference, apportioned] of [['E-XPT-001', false], ['A-APP-002', true]]) {
       for (let run = 0; run < 2; run++) {
         let open = await (await request('/v6/open-applications')).text();
@@ -334,10 +339,17 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
         open = await (await request('/v6/open-applications')).text();
         assert.doesNotMatch(open, new RegExp(`data-ref="${reference}"`));
         assert.match(await (await request('/v6/yourlist')).text(), new RegExp(reference));
-        assert.equal((await request(`/v6/expert-assessment/decision?reference=${reference}`)).status, 200);
+        const freshDecision = await request(`/v6/expert-assessment/decision?reference=${reference}`);
+        assert.equal(freshDecision.status, 200);
+        assert.doesNotMatch(await freshDecision.text(), /name="expert-decision"[^>]*checked/);
         if (run === 0) {
           assert.equal((await postForm('/v6/expert-assessment/decision-handler', { 'expert-decision': 'Grant' })).headers.get('location'), '/v6/expert-assessment/amount');
           const amount = await (await request('/v6/expert-assessment/amount')).text();
+          for (const [field, value] of [['name', 'Dr Morley Calzoni'], ['type', 'Psychiatrist'], ['location', 'SW1A 1AA']]) {
+            assert.ok(amount.includes(`name="expert-new-${field}" value="${value}" readonly`), `${field} is prefilled and read-only`);
+          }
+          const returningDecision = await (await request('/v6/expert-assessment/decision')).text();
+          assert.match(returningDecision, /name="expert-decision"[^>]*value="Grant"[^>]*checked/);
           assert.match(amount, new RegExp(`Apportioned</dt><dd[^>]*>${apportioned ? 'Yes' : 'No'}</dd>`));
           assert.equal((await postForm('/v6/expert-assessment/amount-handler', {
             'expert-amount-decision': 'new', 'expert-justification': ''
@@ -348,10 +360,14 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
           assert.equal((await postForm('/v6/expert-assessment/amount-handler', {
             'expert-amount-decision': 'new', 'expert-justification': 'Appropriate',
             'expert-new-rate': '100', 'expert-new-hours': '2', 'expert-new-minutes': '30',
+            'expert-new-name': 'Changed name', 'expert-new-type': 'Changed type', 'expert-new-location': 'Changed postcode',
+            'expert-new-total-amount': '99999',
             'expert-new-apportioned-amount': apportioned ? '125.00' : ''
           })).headers.get('location'), '/v6/expert-assessment/check-your-answers');
           const checkAnswers = await (await request('/v6/expert-assessment/check-your-answers')).text();
           assert.match(checkAnswers, /250\.00/);
+          assert.match(checkAnswers, /Dr Morley Calzoni/);
+          assert.doesNotMatch(checkAnswers, /Changed name|Changed type|Changed postcode|99999/);
           if (apportioned) assert.match(checkAnswers, /Amount for this prior authority[\s\S]*?£125\.00/);
           else assert.doesNotMatch(checkAnswers, /Amount for this prior authority/);
         } else {

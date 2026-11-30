@@ -74,6 +74,11 @@ returning to Open applications resets that request for another run. Its prior
 authority decision and assignment history are cleared; its initial grant and
 other cases are preserved. In-progress requests remain assigned.
 
+In consolidated expert assessments, New details retains the request's expert
+name, type and postcode as read-only fields. The total is calculated from the
+hourly rate, hours and minutes. Starting a different case clears the previous
+decision selection; returning to edit the same case retains the chosen decision.
+
 Evidence links on application details open in a new tab. Some links point to
 example documents.
 

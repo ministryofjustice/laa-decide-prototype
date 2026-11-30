@@ -263,16 +263,16 @@
           <div class="govuk-radios__conditional govuk-radios__conditional--hidden" id="conditional-expert-amount-decision-2">
             <div class="expert-new-block" id="expert-new-amount-fields">
               <div class="expert-detail-row">
-                <div class="expert-detail-label govuk-body-s">Expert name</div>
-                <input class="govuk-input expert-detail-input" type="text" name="expert-new-name" value="{{ data['expert-new-name'] or '' }}">
+                <label class="expert-detail-label govuk-body-s" for="expert-new-name">Expert name</label>
+                <input class="govuk-input expert-detail-input{% if consolidated %} expert-readonly{% endif %}" id="expert-new-name" type="text" name="expert-new-name" value="{{ data['expert-default-name'] if consolidated else (data['expert-new-name'] or '') }}"{% if consolidated %} readonly{% endif %}>
               </div>
               <div class="expert-detail-row">
-                <div class="expert-detail-label govuk-body-s">Expert type</div>
-                <input class="govuk-input expert-detail-input" type="text" name="expert-new-type" value="{{ data['expert-new-type'] or '' }}">
+                <label class="expert-detail-label govuk-body-s" for="expert-new-type">Expert type</label>
+                <input class="govuk-input expert-detail-input{% if consolidated %} expert-readonly{% endif %}" id="expert-new-type" type="text" name="expert-new-type" value="{{ data['expert-default-type'] if consolidated else (data['expert-new-type'] or '') }}"{% if consolidated %} readonly{% endif %}>
               </div>
               <div class="expert-detail-row">
-                <div class="expert-detail-label govuk-body-s">Expert postcode</div>
-                <input class="govuk-input expert-detail-input" type="text" name="expert-new-location" value="{{ data['expert-new-location'] or '' }}">
+                <label class="expert-detail-label govuk-body-s" for="expert-new-location">Expert postcode</label>
+                <input class="govuk-input expert-detail-input{% if consolidated %} expert-readonly{% endif %}" id="expert-new-location" type="text" name="expert-new-location" value="{{ data['expert-default-location'] if consolidated else (data['expert-new-location'] or '') }}"{% if consolidated %} readonly{% endif %}>
               </div>
               <div class="expert-detail-row">
                 <div class="expert-detail-label govuk-body-s">Expert fee hourly rate</div>

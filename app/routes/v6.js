@@ -3890,6 +3890,7 @@ router.get('/expert-assessment/decision', function (req, res) {
 
   res.render('v6/expert-assessment/decision.njk', {
     pageTitle: 'Make a decision - Prior Authority',
+    data: req.session.data,
     reference: reference,
     errors: errors,
     consolidated: req.session.data['consolidated-v6'] === true
@@ -3978,6 +3979,13 @@ router.post('/expert-assessment/amount-handler', function (req, res) {
     req.session.data['expert-new-name'] = (req.body['expert-new-name'] || '').trim() || req.session.data['expert-default-name'] || 'Dr Andrew Wilson';
     req.session.data['expert-new-type'] = (req.body['expert-new-type'] || '').trim() || req.session.data['expert-default-type'] || 'Medical examiner';
     req.session.data['expert-new-location'] = (req.body['expert-new-location'] || '').trim() || req.session.data['expert-default-location'] || 'B1 1AA';
+    if (req.session.data['consolidated-v6'] === true) {
+      const application = findApplicationByReference(req, req.session.data['expert-assessment-reference'], true);
+      const expert = expertDetailsForApplication(application);
+      req.session.data['expert-new-name'] = expert.name;
+      req.session.data['expert-new-type'] = expert.type;
+      req.session.data['expert-new-location'] = postcodeForExpertLocation(expert.location, application && application.priorAuthorityType);
+    }
     req.session.data['expert-new-rate'] = (req.body['expert-new-rate'] || '').trim() || req.session.data['expert-default-rate'] || '95.00';
     req.session.data['expert-new-hours'] = (req.body['expert-new-hours'] || '').trim() || req.session.data['expert-default-hours'] || '50';
     req.session.data['expert-new-minutes'] = (req.body['expert-new-minutes'] || '').trim() || req.session.data['expert-default-minutes'] || '00';
