@@ -217,6 +217,16 @@
               }
             ]
           }) }}
+          {% if data['consolidated-v6'] and data['expert-apportioned'] %}
+            {% set apportionedAmount = (data['expert-new-apportioned-amount'] or data['expert-new-amount']) if isNewAmount else (data['expert-amount-claimed'] or data['expert-requested-amount']) %}
+            {{ govukSummaryList({
+              rows: [{
+                key: { text: "Amount for this prior authority" },
+                value: { text: ("£" + (apportionedAmount | replace('£', ''))) if apportionedAmount else 'Not provided' },
+                actions: { items: [{ href: amountHref + "#expert-amount-decision-2" if isNewAmount else amountHref, text: "Change", visuallyHiddenText: "amount for this prior authority" }] }
+              }]
+            }) }}
+          {% endif %}
         </div>
       </div>
     {% else %}

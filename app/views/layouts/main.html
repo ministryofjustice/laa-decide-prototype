@@ -1,0 +1,9 @@
+{% extends "govuk-prototype-kit/layouts/govuk-branded.njk" %}
+
+{% block scripts %}
+  {% for scriptConfig in pluginConfig.scripts %}
+    {% set scriptSrc = scriptConfig.src | replace('/plugin-assets/govuk-prototype-kit/lib/assets/javascripts/', '/extension-assets/govuk-prototype-kit/lib/assets/javascripts/') %}
+    <script{% if scriptConfig.type %} type="{{ scriptConfig.type }}"{% endif %} src="{{ scriptSrc }}"></script>
+  {% endfor %}
+  {% block pageScripts %}{% endblock %}
+{% endblock %}

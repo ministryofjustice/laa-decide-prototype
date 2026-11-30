@@ -124,6 +124,10 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
         '/public/downloads/merits-report.pdf',
         `/public/downloads/${parental}/parental_responsibility.pdf`
       ]);
+      const expertAmount = await (await request(`/${version}/expert-assessment/amount`)).text();
+      assert.match(expertAmount, /src="\/extension-assets\/govuk-prototype-kit\/lib\/assets\/javascripts\/kit\.js"/);
+      assert.doesNotMatch(expertAmount, /src="\/plugin-assets\/govuk-prototype-kit\/lib\/assets\/javascripts\/kit\.js"/);
+      assert.match(expertAmount, /data-aria-controls="conditional-expert-amount-decision-2"/);
     }
     await checkEvidenceLinks('/v6-v3/application/L-12Z-13P?isRedetermination=true&redeterminationIndex=0', [
       '/public/downloads/v6-v3/court_order.pdf',
@@ -170,6 +174,20 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     const decisionPage = await request(`${louise}/decision`);
     assert.equal(decisionPage.status, 200);
     assert.match(await decisionPage.text(), /Contact with a child in care/);
+    const invalidDecision = await request(`${louise}/decision`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        'decision-0': 'grant', 'certificate-grant-date-type-0': 'another-date',
+        'certificate-grant-date-0-day': '31', 'certificate-grant-date-0-month': '2', 'certificate-grant-date-0-year': '2026',
+        'decision-1': 'refuse', 'explanation-1': ''
+      })
+    });
+    assert.equal(invalidDecision.headers.get('location'), `${louise}/decision`);
+    const errorsPage = await (await request(`${louise}/decision`)).text();
+    assert.match(errorsPage, /Enter a real date/);
+    assert.match(errorsPage, /Explain your decision/);
+    assert.match(errorsPage, /name="certificate-grant-date-0-day"[^>]*value="31"/);
     const decision = await request(`${louise}/decision`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -179,6 +197,12 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
       })
     });
     assert.equal(decision.headers.get('location'), `${louise}/check-answers`);
+    const checkedDecisions = await (await request(`${louise}/check-answers`)).text();
+    assert.match(checkedDecisions, /Contact with a child in care/);
+    assert.match(checkedDecisions, /Secure accommodation order/);
+    const editDecisions = await (await request(`${louise}/decision`)).text();
+    assert.match(editDecisions, /name="decision-0"[^>]*value="grant"[^>]*checked/);
+    assert.match(editDecisions, /name="decision-1"[^>]*value="grant"[^>]*checked/);
     assert.equal((await request(`${louise}/check-answers`, { method: 'POST' })).headers.get('location'), `${louise}/confirmation`);
     const confirmation = await request(`${louise}/confirmation`);
     assert.equal(confirmation.status, 200);
@@ -204,6 +228,35 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal((await request(`${louise}/check-answers`, { method: 'POST' })).headers.get('location'), `${louise}/confirmation`);
     assert.equal((await request(`${louise}/confirmation`)).status, 200);
     assert.match(await (await request(versionOpen)).text(), /L-YU5-UY3/);
+
+    const changeCase = '/v6-v5/application/L-VXQO-YZBU/redeterminations';
+    assert.equal((await request('/v6-v5/add-application/L-VXQO-YZBU?isRedetermination=true&redeterminationIndex=0')).status, 302);
+    assert.equal((await request(`${changeCase}/proceeding/0/start-edit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ 'decision-0': 'grant', 'certificate-grant-date-type-0': 'current-date' })
+    })).headers.get('location'), `${changeCase}/proceeding/0/edit`);
+    const invalidEdit = await request(`${changeCase}/proceeding/0/edit`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams()
+    });
+    assert.match(await invalidEdit.text(), /Enter the proceeding/);
+    const savedEdit = await request(`${changeCase}/proceeding/0/edit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ proceedingName: 'Child assessment order', clientRole: 'Applicant', changeExplanation: 'Correcting the proceeding' })
+    });
+    assert.equal(savedEdit.headers.get('location'), `${changeCase}/decision`);
+    assert.match(await (await request(`${changeCase}/decision`)).text(), /Child assessment order/);
+    assert.equal((await request(`${changeCase}/decision`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ 'decision-0': 'grant', 'certificate-grant-date-type-0': 'another-date',
+        'certificate-grant-date-0-day': '12', 'certificate-grant-date-0-month': '6', 'certificate-grant-date-0-year': '2026' })
+    })).headers.get('location'), `${changeCase}/check-answers`);
+    const changedAnswers = await (await request(`${changeCase}/check-answers`)).text();
+    assert.match(changedAnswers, /Child assessment order/);
+    assert.match(changedAnswers, /12 June 2026/);
+    assert.equal((await request(`${changeCase}/check-answers`, { method: 'POST' })).headers.get('location'), `${changeCase}/confirmation`);
+    assert.match(await (await request(`${changeCase}/confirmation`)).text(), /Assessment complete/);
 
     const openHtml = await (await request('/v6/open-applications')).text();
     assert.match(openHtml, /v6-assignment-queue\.js[\s\S]*v6-open-assignments\.js/);
@@ -287,8 +340,20 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
           const amount = await (await request('/v6/expert-assessment/amount')).text();
           assert.match(amount, new RegExp(`Apportioned</dt><dd[^>]*>${apportioned ? 'Yes' : 'No'}</dd>`));
           assert.equal((await postForm('/v6/expert-assessment/amount-handler', {
-            'expert-amount-decision': 'requested', 'expert-justification': 'Appropriate'
+            'expert-amount-decision': 'new', 'expert-justification': ''
+          })).headers.get('location'), '/v6/expert-assessment/amount');
+          const validation = await (await request('/v6/expert-assessment/amount')).text();
+          assert.match(validation, /Enter justification/);
+          assert.match(validation, /value="new"[\s\S]*?checked/);
+          assert.equal((await postForm('/v6/expert-assessment/amount-handler', {
+            'expert-amount-decision': 'new', 'expert-justification': 'Appropriate',
+            'expert-new-rate': '100', 'expert-new-hours': '2', 'expert-new-minutes': '30',
+            'expert-new-apportioned-amount': apportioned ? '125.00' : ''
           })).headers.get('location'), '/v6/expert-assessment/check-your-answers');
+          const checkAnswers = await (await request('/v6/expert-assessment/check-your-answers')).text();
+          assert.match(checkAnswers, /250\.00/);
+          if (apportioned) assert.match(checkAnswers, /Amount for this prior authority[\s\S]*?£125\.00/);
+          else assert.doesNotMatch(checkAnswers, /Amount for this prior authority/);
         } else {
           assert.equal((await postForm('/v6/expert-assessment/decision-handler', { 'expert-decision': 'Refuse' })).headers.get('location'), '/v6/expert-assessment/refuse-justification');
           assert.equal((await postForm('/v6/expert-assessment/refuse-justification-handler', {
@@ -299,6 +364,10 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
         assert.match(await (await request('/v6/expert-assessment/confirmation')).text(), new RegExp(reference));
         const completedDetails = await (await request(`/v6/application/${reference}?isPriorAuthority=true`)).text();
         assert.match(completedDetails, run === 0 ? /Granted/ : /Refused/);
+        if (run === 0 && apportioned) {
+          const history = await (await request(`/v6/application/${reference}/history`)).text();
+          assert.match(history, /125\.00/);
+        }
         assert.doesNotMatch(await (await request('/v6/yourlist')).text(), new RegExp(reference));
       }
       const restored = await (await request('/v6/open-applications')).text();
