@@ -89,6 +89,12 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal(landing.status, 200);
     assert.doesNotMatch(await landing.text(), /type="password"/);
 
+    for (const asset of ['kit.js', 'auto-store-data.js']) {
+      const response = await request(`/extension-assets/govuk-prototype-kit/lib/assets/javascripts/${asset}`);
+      assert.equal(response.status, 200, asset);
+      assert.match(response.headers.get('content-type'), /javascript/);
+    }
+
     async function checkEvidenceLinks(path, expectedLinks) {
       const response = await request(path);
       assert.equal(response.status, 200, path);
@@ -107,6 +113,12 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     }
 
     for (const version of ['v6', 'v6-v2', 'v6-v3', 'v6-v4', 'v6-v5']) {
+      const details = await (await request(`/${version}/application/L-12Z-13P`)).text();
+      assert.match(details, /src="\/extension-assets\/govuk-prototype-kit\/lib\/assets\/javascripts\/kit\.js"/);
+      for (const tab of ['application-details', 'people', 'prior-authority', 'application-history']) {
+        assert.ok(details.includes(`href="#${tab}"`), `${version}: link to ${tab}`);
+        assert.ok(details.includes(`id="${tab}"`), `${version}: panel ${tab}`);
+      }
       const parental = version === 'v6-v4' ? 'v6-v4' : 'v6-v3';
       await checkEvidenceLinks(`/${version}/application/L-12Z-13P`, [
         '/public/downloads/merits-report.pdf',
