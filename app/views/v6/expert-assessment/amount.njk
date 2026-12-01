@@ -121,39 +121,20 @@
       {% set justificationErrorMessage = { text: errors.justification } %}
     {% endif %}
 
-    {% if errors and errors.amountDecision and errors.justification %}
+    {% set errorList = [] %}
+    {% if errors and errors.amountDecision %}
+      {% set errorList = errorList.concat([{ text: errors.amountDecision, href: "#expert-amount-decision" }]) %}
+    {% endif %}
+    {% if errors and errors.totalAmount %}
+      {% set errorList = errorList.concat([{ text: errors.totalAmount, href: "#expert-new-total-amount" }]) %}
+    {% endif %}
+    {% if errors and errors.justification %}
+      {% set errorList = errorList.concat([{ text: errors.justification, href: "#expert-justification" }]) %}
+    {% endif %}
+    {% if errorList.length %}
       {{ govukErrorSummary({
         titleText: "There is a problem",
-        errorList: [
-          {
-            text: errors.amountDecision,
-            href: "#expert-amount-decision"
-          },
-          {
-            text: errors.justification,
-            href: "#expert-justification"
-          }
-        ]
-      }) }}
-    {% elif errors and errors.amountDecision %}
-      {{ govukErrorSummary({
-        titleText: "There is a problem",
-        errorList: [
-          {
-            text: errors.amountDecision,
-            href: "#expert-amount-decision"
-          }
-        ]
-      }) }}
-    {% elif errors and errors.justification %}
-      {{ govukErrorSummary({
-        titleText: "There is a problem",
-        errorList: [
-          {
-            text: errors.justification,
-            href: "#expert-justification"
-          }
-        ]
+        errorList: errorList
       }) }}
     {% endif %}
 
@@ -300,9 +281,14 @@
                   </div>
                 </div>
               {% endif %}
-              <div class="expert-detail-row govuk-!-margin-bottom-0">
-                <div class="expert-detail-label govuk-body-s">Total amount</div>
-                <input class="govuk-input expert-detail-input" type="text" id="expert-new-total-amount" name="expert-new-total-amount" value="{{ data['expert-new-total-amount'] or '' }}"{% if consolidated %} readonly{% endif %}>
+              <div class="expert-detail-row govuk-!-margin-bottom-0{% if errors and errors.totalAmount %} govuk-form-group--error{% endif %}">
+                <label class="expert-detail-label govuk-body-s" for="expert-new-total-amount">Total amount</label>
+                <div>
+                  {% if errors and errors.totalAmount %}
+                    <p id="expert-total-error" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> {{ errors.totalAmount }}</p>
+                  {% endif %}
+                  <input class="govuk-input expert-detail-input{% if errors and errors.totalAmount %} govuk-input--error{% endif %}" type="text" id="expert-new-total-amount" name="expert-new-total-amount" value="{{ data['expert-new-total-amount'] or '' }}"{% if errors and errors.totalAmount %} aria-describedby="expert-total-error"{% endif %}>
+                </div>
               </div>
             </div>
           </div>
@@ -362,7 +348,7 @@
     [rateInput, hoursInput, minutesInput].forEach(function(input) {
       input.addEventListener('input', updateTotal);
     });
-    updateTotal();
+    if (!totalInput.value.trim()) updateTotal();
   });
 </script>
 {% endif %}

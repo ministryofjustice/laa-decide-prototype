@@ -3959,7 +3959,7 @@ router.get('/expert-assessment/amount', function (req, res) {
   });
 });
 
-router.post('/expert-assessment/amount-handler', function (req, res) {
+router.post('/expert-assessment/amount-handler', function (req, res, next) {
   const amountDecision = req.body['expert-amount-decision'];
   const justification = (req.body['expert-justification'] || '').trim();
 
@@ -3967,10 +3967,32 @@ router.post('/expert-assessment/amount-handler', function (req, res) {
   if (!amountDecision) errors.amountDecision = 'Select the amount to grant';
   if (!justification) errors.justification = 'Enter justification';
 
+  let consolidatedTotal;
+  if (amountDecision === 'new' && req.session.data['consolidated-v6'] === true) {
+    const rawTotal = (req.body['expert-new-total-amount'] || '').trim();
+    const normalizedTotal = rawTotal.replace(/[£,\s]/g, '');
+    const rate = Number(String((req.body['expert-new-rate'] || '').trim() || req.session.data['expert-default-rate'] || '95.00').replace(/[£,\s]/g, ''));
+    const hours = Number((req.body['expert-new-hours'] || '').trim() || req.session.data['expert-default-hours'] || '50');
+    const minutes = Number((req.body['expert-new-minutes'] || '').trim() || req.session.data['expert-default-minutes'] || '00');
+    if (rawTotal) {
+      if (!normalizedTotal || !Number.isFinite(Number(normalizedTotal)) || Number(normalizedTotal) < 0) {
+        errors.totalAmount = 'Enter a valid total amount of 0 or more';
+      } else {
+        consolidatedTotal = Number(normalizedTotal).toFixed(2);
+      }
+    } else if (Number.isFinite(rate) && rate >= 0 && Number.isFinite(hours) && hours >= 0 && Number.isFinite(minutes) && minutes >= 0 && minutes < 60 && Number.isFinite((hours + minutes / 60) * rate)) {
+      consolidatedTotal = ((hours + minutes / 60) * rate).toFixed(2);
+    } else {
+      errors.totalAmount = 'Enter a valid total amount or valid hourly rate, hours and minutes';
+    }
+  }
+
   if (Object.keys(errors).length > 0) {
     req.session.data['expert-assessment-amount-errors'] = errors;
-    res.redirect('/v6/expert-assessment/amount');
-    return;
+    return req.session.save(function (error) {
+      if (error) return next(error);
+      res.redirect('/v6/expert-assessment/amount');
+    });
   }
 
   req.session.data['expert-justification'] = justification;
@@ -3992,18 +4014,8 @@ router.post('/expert-assessment/amount-handler', function (req, res) {
 
     const rawTotalAmount = (req.body['expert-new-total-amount'] || '').trim();
     if (req.session.data['consolidated-v6'] === true) {
-      const hourlyRate = Number(String(req.session.data['expert-new-rate']).replace(/[£,\s]/g, ''));
-      const hours = Number(String(req.session.data['expert-new-hours']));
-      const minutes = Number(String(req.session.data['expert-new-minutes']));
-
-      if (Number.isFinite(hourlyRate) && hourlyRate >= 0 && Number.isFinite(hours) && hours >= 0 && Number.isFinite(minutes) && minutes >= 0 && minutes < 60) {
-        const totalAmount = ((hours + minutes / 60) * hourlyRate).toFixed(2);
-        req.session.data['expert-new-total-amount'] = totalAmount;
-        req.session.data['expert-new-amount'] = totalAmount;
-      } else {
-        req.session.data['expert-new-total-amount'] = '';
-        req.session.data['expert-new-amount'] = req.session.data['expert-requested-amount'];
-      }
+      req.session.data['expert-new-total-amount'] = consolidatedTotal;
+      req.session.data['expert-new-amount'] = consolidatedTotal;
     } else {
       req.session.data['expert-new-total-amount'] = rawTotalAmount;
 
@@ -4026,7 +4038,10 @@ router.post('/expert-assessment/amount-handler', function (req, res) {
     delete req.session.data['expert-new-apportioned-amount'];
   }
 
-  res.redirect('/v6/expert-assessment/check-your-answers');
+  req.session.save(function (error) {
+    if (error) return next(error);
+    res.redirect('/v6/expert-assessment/check-your-answers');
+  });
 });
 
 router.get('/expert-assessment/new-amount', function (req, res) {

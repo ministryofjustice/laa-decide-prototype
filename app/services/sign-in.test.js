@@ -348,6 +348,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
           for (const [field, value] of [['name', 'Dr Morley Calzoni'], ['type', 'Psychiatrist'], ['location', 'SW1A 1AA']]) {
             assert.ok(amount.includes(`name="expert-new-${field}" value="${value}" readonly`), `${field} is prefilled and read-only`);
           }
+          assert.doesNotMatch(amount, /<input[^>]*id="expert-new-total-amount"[^>]*readonly/);
           const returningDecision = await (await request('/v6/expert-assessment/decision')).text();
           assert.match(returningDecision, /name="expert-decision"[^>]*value="Grant"[^>]*checked/);
           assert.match(amount, new RegExp(`Apportioned</dt><dd[^>]*>${apportioned ? 'Yes' : 'No'}</dd>`));
@@ -361,7 +362,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
             'expert-amount-decision': 'new', 'expert-justification': 'Appropriate',
             'expert-new-rate': '100', 'expert-new-hours': '2', 'expert-new-minutes': '30',
             'expert-new-name': 'Changed name', 'expert-new-type': 'Changed type', 'expert-new-location': 'Changed postcode',
-            'expert-new-total-amount': '99999',
+            'expert-new-total-amount': '',
             'expert-new-apportioned-amount': apportioned ? '125.00' : ''
           })).headers.get('location'), '/v6/expert-assessment/check-your-answers');
           const checkAnswers = await (await request('/v6/expert-assessment/check-your-answers')).text();
@@ -370,6 +371,40 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
           assert.doesNotMatch(checkAnswers, /Changed name|Changed type|Changed postcode|99999/);
           if (apportioned) assert.match(checkAnswers, /Amount for this prior authority[\s\S]*?£125\.00/);
           else assert.doesNotMatch(checkAnswers, /Amount for this prior authority/);
+          for (const invalidTotal of ['not money', '-1', '£', 'Infinity']) {
+            assert.equal((await postForm('/v6/expert-assessment/amount-handler', {
+              'expert-amount-decision': 'new', 'expert-justification': 'Appropriate',
+              'expert-new-rate': '100', 'expert-new-hours': '2', 'expert-new-minutes': '30',
+              'expert-new-total-amount': invalidTotal
+            })).headers.get('location'), '/v6/expert-assessment/amount');
+            assert.match(await (await request('/v6/expert-assessment/amount')).text(), /Enter a valid total amount of 0 or more/);
+          }
+          for (const total of ['0', '£225.00']) {
+            assert.equal((await postForm('/v6/expert-assessment/amount-handler', {
+              'expert-amount-decision': 'new', 'expert-justification': 'Appropriate',
+              'expert-new-rate': '100', 'expert-new-hours': '2', 'expert-new-minutes': '30',
+              'expert-new-total-amount': total,
+              'expert-new-apportioned-amount': apportioned ? '125.00' : ''
+            })).headers.get('location'), '/v6/expert-assessment/check-your-answers');
+            const overridden = await (await request('/v6/expert-assessment/check-your-answers')).text();
+            assert.match(overridden, total === '0' ? /£0\.00/ : /£225\.00/);
+            const editAmount = await (await request('/v6/expert-assessment/amount')).text();
+            for (const [field, value] of [['rate', '100'], ['hours', '2'], ['minutes', '30'], ['total-amount', total === '0' ? '0.00' : '225.00']]) {
+              assert.match(editAmount, new RegExp(`name="expert-new-${field}"[^>]*value="${value.replace('.', '\\.')}"`));
+            }
+          }
+          const followedSubmission = await fetch(base + '/v6/expert-assessment/amount-handler', {
+            method: 'POST',
+            headers: { cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') },
+            body: new URLSearchParams({
+              'expert-amount-decision': 'new', 'expert-justification': 'Appropriate',
+              'expert-new-rate': '100', 'expert-new-hours': '2', 'expert-new-minutes': '30',
+              'expert-new-total-amount': '225.00',
+              'expert-new-apportioned-amount': apportioned ? '125.00' : ''
+            })
+          });
+          assert.equal(new URL(followedSubmission.url).pathname, '/v6/expert-assessment/check-your-answers');
+          assert.match(await followedSubmission.text(), /£225\.00/);
         } else {
           assert.equal((await postForm('/v6/expert-assessment/decision-handler', { 'expert-decision': 'Refuse' })).headers.get('location'), '/v6/expert-assessment/refuse-justification');
           assert.equal((await postForm('/v6/expert-assessment/refuse-justification-handler', {
@@ -383,6 +418,8 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
         if (run === 0 && apportioned) {
           const history = await (await request(`/v6/application/${reference}/history`)).text();
           assert.match(history, /125\.00/);
+        } else if (run === 0) {
+          assert.match(await (await request(`/v6/application/${reference}/history`)).text(), /225\.00/);
         }
         assert.doesNotMatch(await (await request('/v6/yourlist')).text(), new RegExp(reference));
       }

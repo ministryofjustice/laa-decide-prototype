@@ -75,8 +75,10 @@ authority decision and assignment history are cleared; its initial grant and
 other cases are preserved. In-progress requests remain assigned.
 
 In consolidated expert assessments, New details retains the request's expert
-name, type and postcode as read-only fields. The total is calculated from the
-hourly rate, hours and minutes. Starting a different case clears the previous
+name, type and postcode as read-only fields. Changing the editable hourly rate,
+hours or minutes recalculates the total. The total can also be overridden manually
+without changing the rate or time; the override is retained when editing or
+submitting the assessment. Starting a different case clears the previous
 decision selection; returning to edit the same case retains the chosen decision.
 
 Evidence links on application details open in a new tab. Some links point to
@@ -92,5 +94,14 @@ The research sign-in page is branded using a patch to GOV.UK Prototype Kit's
 management template, applied during dependency installation. Review the patch
 when upgrading the Kit. Authentication and password handling remain the Kit's.
 The Kit does not enforce its password in local development.
+
+The prototype uses GOV.UK Prototype Kit 14.0.4 and requires Node.js 22 or later.
+After pulling dependency updates, reinstall dependencies and restart the local
+server before testing; an already-running server may still use the previous Kit.
+Start research after this upgrade in a fresh prototype session, for example a
+new private browsing window. Kit 14.0.4 changes the stored session format, so
+pre-upgrade in-progress sessions should not be reused.
+Run `node --test app/services/*.test.js` to check the research scenarios, assignment
+persistence, sign-in and assessment routes.
 
 This will automatically deploy to the above URL once merged into Main.
