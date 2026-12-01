@@ -10,7 +10,7 @@
     "@ministryofjustice/frontend": "5.1.5",
     "express": "5.1.0",
     "govuk-frontend": "5.11.1",
-    "govuk-prototype-kit": "13.18.0",
+    "govuk-prototype-kit": "14.0.4",
     "jquery": "3.7.1",
     "moment": "2.30.1",
     "patch-package": "8.0.0"
