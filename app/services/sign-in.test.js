@@ -348,6 +348,12 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
           for (const [field, value] of [['name', 'Dr Morley Calzoni'], ['type', 'Psychiatrist'], ['location', 'SW1A 1AA']]) {
             assert.ok(amount.includes(`name="expert-new-${field}" value="${value}" readonly`), `${field} is prefilled and read-only`);
           }
+          for (const [field, value] of [['rate', '100.80'], ['hours', '60'], ['minutes', '00'], ['total-amount', '6048.00']]) {
+            const input = amount.match(new RegExp(`<input[^>]*name="expert-new-${field}"[^>]*>`));
+            assert.ok(input, `${field} input exists`);
+            assert.ok(input[0].includes(`value="${value}"`), `${field} is prefilled with ${value}`);
+            assert.doesNotMatch(input[0], /readonly|disabled/, `${field} is editable`);
+          }
           assert.doesNotMatch(amount, /<input[^>]*id="expert-new-total-amount"[^>]*readonly/);
           const returningDecision = await (await request('/v6/expert-assessment/decision')).text();
           assert.match(returningDecision, /name="expert-decision"[^>]*value="Grant"[^>]*checked/);

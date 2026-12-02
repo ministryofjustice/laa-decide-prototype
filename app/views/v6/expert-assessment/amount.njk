@@ -257,17 +257,17 @@
               </div>
               <div class="expert-detail-row">
                 <div class="expert-detail-label govuk-body-s">Expert fee hourly rate</div>
-                <input class="govuk-input expert-detail-input" type="text" id="expert-new-rate" name="expert-new-rate" value="{{ data['expert-new-rate'] or '' }}">
+                <input class="govuk-input expert-detail-input" type="text" id="expert-new-rate" name="expert-new-rate" value="{{ data['expert-new-rate'] if data['expert-new-rate'] is defined else (data['expert-default-rate'] if consolidated else '') }}">
               </div>
               <div class="expert-detail-row">
                 <div class="expert-detail-label govuk-body-s">Hours requested</div>
                 <div class="expert-time-wrap">
                   <div class="govuk-input__wrapper">
-                    <input class="govuk-input govuk-input--width-3" id="expert-new-hours" name="expert-new-hours" type="text" value="{{ data['expert-new-hours'] or '' }}" inputmode="numeric" spellcheck="false" aria-label="Hours">
+                    <input class="govuk-input govuk-input--width-3" id="expert-new-hours" name="expert-new-hours" type="text" value="{{ data['expert-new-hours'] if data['expert-new-hours'] is defined else (data['expert-default-hours'] if consolidated else '') }}" inputmode="numeric" spellcheck="false" aria-label="Hours">
                     <div class="govuk-input__suffix" aria-hidden="true">hours</div>
                   </div>
                   <div class="govuk-input__wrapper">
-                    <input class="govuk-input govuk-input--width-3" id="expert-new-minutes" name="expert-new-minutes" type="text" value="{{ data['expert-new-minutes'] or '' }}" inputmode="numeric" spellcheck="false" aria-label="Minutes">
+                    <input class="govuk-input govuk-input--width-3" id="expert-new-minutes" name="expert-new-minutes" type="text" value="{{ data['expert-new-minutes'] if data['expert-new-minutes'] is defined else (data['expert-default-minutes'] if consolidated else '') }}" inputmode="numeric" spellcheck="false" aria-label="Minutes">
                     <div class="govuk-input__suffix" aria-hidden="true">minutes</div>
                   </div>
                 </div>
@@ -287,7 +287,7 @@
                   {% if errors and errors.totalAmount %}
                     <p id="expert-total-error" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> {{ errors.totalAmount }}</p>
                   {% endif %}
-                  <input class="govuk-input expert-detail-input{% if errors and errors.totalAmount %} govuk-input--error{% endif %}" type="text" id="expert-new-total-amount" name="expert-new-total-amount" value="{{ data['expert-new-total-amount'] or '' }}"{% if errors and errors.totalAmount %} aria-describedby="expert-total-error"{% endif %}>
+                  <input class="govuk-input expert-detail-input{% if errors and errors.totalAmount %} govuk-input--error{% endif %}" type="text" id="expert-new-total-amount" name="expert-new-total-amount" value="{{ data['expert-new-total-amount'] if data['expert-new-total-amount'] is defined else (data['expert-requested-amount'] if consolidated else '') }}"{% if errors and errors.totalAmount %} aria-describedby="expert-total-error"{% endif %}>
                 </div>
               </div>
             </div>

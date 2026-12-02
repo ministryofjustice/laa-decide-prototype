@@ -75,8 +75,9 @@ authority decision and assignment history are cleared; its initial grant and
 other cases are preserved. In-progress requests remain assigned.
 
 In consolidated expert assessments, New details retains the request's expert
-name, type and postcode as read-only fields. Changing the editable hourly rate,
-hours or minutes recalculates the total. The total can also be overridden manually
+name, type and postcode as read-only fields. The requested hourly rate, hours,
+minutes and total are prefilled and editable. Changing the hourly rate, hours
+or minutes recalculates the total. The total can also be overridden manually
 without changing the rate or time; the override is retained when editing or
 submitting the assessment. Starting a different case clears the previous
 decision selection; returning to edit the same case retains the chosen decision.
