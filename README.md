@@ -96,12 +96,12 @@ management template, applied during dependency installation. Review the patch
 when upgrading the Kit. Authentication and password handling remain the Kit's.
 The Kit does not enforce its password in local development.
 
-The prototype uses GOV.UK Prototype Kit 14.0.4 and requires Node.js 22 or later.
+The prototype uses GOV.UK Prototype Kit 14.0.5 and requires Node.js 22 or later.
 After pulling dependency updates, reinstall dependencies and restart the local
 server before testing; an already-running server may still use the previous Kit.
-Start research after this upgrade in a fresh prototype session, for example a
-new private browsing window. Kit 14.0.4 changes the stored session format, so
-pre-upgrade in-progress sessions should not be reused.
+When upgrading from a Kit version earlier than 14.0.4, start research in a fresh
+prototype session, for example a new private browsing window. Kit 14.0.4 changed
+the stored session format, so sessions from before that change should not be reused.
 Run `node --test app/services/*.test.js` to check the research scenarios, assignment
 persistence, sign-in and assessment routes.
 

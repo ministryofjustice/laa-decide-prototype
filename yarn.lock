@@ -806,7 +806,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"csrf-csrf@npm:^4.0.3":
+"cross-spawn@npm:^7.1.2":
+  version: 7.1.2
+  resolution: "cross-spawn@npm:7.1.2"
+  dependencies:
+    path-key: "npm:^3.1.0"
+    shebang-command: "npm:^2.0.0"
+    which: "npm:^2.0.1"
+  checksum: 10c0/cecdc14aceff68436dd7472d0a64dc26c7e60bdd976089380c0ec2fccb8fe6ac31a9c4832f573f28b4b6e4c8c091baae8ea93ce4254ad26934b590cad26680d1
+  languageName: node
+  linkType: hard
+
+"csrf-csrf@npm:^4.1.0":
   version: 4.1.0
   resolution: "csrf-csrf@npm:4.1.0"
   dependencies:
@@ -1420,15 +1431,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"govuk-prototype-kit@npm:14.0.4":
-  version: 14.0.4
-  resolution: "govuk-prototype-kit@npm:14.0.4"
+"govuk-prototype-kit@npm:14.0.5":
+  version: 14.0.5
+  resolution: "govuk-prototype-kit@npm:14.0.5"
   dependencies:
     browser-sync: "npm:^3.0.2"
     chokidar: "npm:^3.6.0"
     cookie-parser: "npm:^1.4.6"
-    cross-spawn: "npm:^7.0.3"
-    csrf-csrf: "npm:^4.0.3"
+    cross-spawn: "npm:^7.1.2"
+    csrf-csrf: "npm:^4.1.0"
     express: "npm:^5.3.0"
     express-session: "npm:^1.19.0"
     fs-extra: "npm:^11.4.1"
@@ -1437,12 +1448,12 @@ __metadata:
     nodemon: "npm:^3.1.14"
     nunjucks: "npm:^3.2.4"
     portscanner: "npm:^2.2.0"
-    sass: "npm:^1.106.1"
-    semver: "npm:^7.8.5"
-    tar-stream: "npm:^3.2.2"
+    sass: "npm:^1.108.2"
+    semver: "npm:^7.8.6"
+    tar-stream: "npm:^3.3.0"
   bin:
     govuk-prototype-kit: bin/cli
-  checksum: 10c0/c71293e03f367cced8f46b1da484208b47324caca67e522da1bebe502c315f9ba58aa23fb5cf3e2e57fd5bee18b4d49f9955de7d9a52a44ee0b2b97d31e7a266
+  checksum: 10c0/7524b1bd81bdebb4cabb08c64ed8233c971111b82b448d317d218394559ef5dcebf7b8b9497a6c60306029ed7900b684a1ed53592881f64305b607f1b6bd2dc8
   languageName: node
   linkType: hard
 
@@ -1453,7 +1464,7 @@ __metadata:
     "@ministryofjustice/frontend": "npm:5.1.5"
     express: "npm:5.1.0"
     govuk-frontend: "npm:5.11.1"
-    govuk-prototype-kit: "npm:14.0.4"
+    govuk-prototype-kit: "npm:14.0.5"
     jquery: "npm:3.7.1"
     moment: "npm:2.30.1"
     patch-package: "npm:8.0.0"
@@ -2458,7 +2469,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"sass@npm:^1.106.1":
+"sass@npm:^1.108.2":
   version: 1.108.2
   resolution: "sass@npm:1.108.2"
   dependencies:
@@ -2475,7 +2486,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"semver@npm:^7.3.5, semver@npm:^7.5.3, semver@npm:^7.8.5":
+"semver@npm:^7.3.5, semver@npm:^7.5.3, semver@npm:^7.8.6":
   version: 7.8.6
   resolution: "semver@npm:7.8.6"
   bin:
@@ -2865,7 +2876,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tar-stream@npm:^3.2.2":
+"tar-stream@npm:^3.3.0":
   version: 3.3.0
   resolution: "tar-stream@npm:3.3.0"
   dependencies:
