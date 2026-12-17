@@ -140,6 +140,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
       ['L-JWIL-WLS1', 'James', 'Wilson'],
       ['L-EBRO-BRW1', 'Ellie', 'Brown']
     ];
+    const refusalSummaries = new Set();
     for (const [reference, firstName, lastName] of additionalReviews) {
       assert.match(reviewRow(filteredReviews, reference), /Prior authority<br><strong>Review<\/strong>/);
       const details = await (await request('/v6-v6/application/' + reference)).text();
@@ -148,6 +149,8 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
       const refreshedDetails = await (await request('/v6-v6/application/' + reference)).text();
       assert.ok(summaryValue(refreshedDetails, 'Reason for review'));
       assert.notEqual(summaryValue(refreshedDetails, 'Reason for review'), summaryValue(details, 'Reason for review'));
+      assert.equal(summaryValue(refreshedDetails, 'Decision being reviewed'), summaryValue(details, 'Decision being reviewed'));
+      refusalSummaries.add(summaryValue(details, 'Decision being reviewed'));
       for (const document of ['new-evidence', 'instruction', 'court-order']) {
         assert.ok(refreshedDetails.includes('/review-evidence/' + document + '?reference=' + reference));
         const evidence = await request('/v6-v6/review-evidence/' + document + '?reference=' + reference);
@@ -155,6 +158,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
         assert.ok((await evidence.text()).includes('/application/' + reference + '#prior-authority'));
       }
     }
+    assert.equal(refusalSummaries.size, additionalReviews.length);
     assert.equal((await request('/v6-v6/review-evidence/new-evidence?reference=not-a-review')).status, 404);
     const newReviewReference = additionalReviews[0][0];
     const newReviewDetails = await (await request('/v6-v6/application/' + newReviewReference)).text();
@@ -164,6 +168,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal((await newReviewAssignment.json()).addedCount, 1);
     const newReviewDecision = await (await request('/v6-v6/expert-assessment/decision?reference=' + newReviewReference)).text();
     assert.equal(summaryValue(newReviewDecision, 'Reason for review'), summaryValue(newReviewDetails, 'Reason for review'));
+    assert.equal(summaryValue(newReviewDecision, 'Decision being reviewed'), summaryValue(newReviewDetails, 'Decision being reviewed'));
     assert.doesNotMatch(filteredReviews, /M-MDDT-WBYS/);
     const typeInput = (html, type) => [...html.matchAll(/<input\b[^>]*>/g)]
       .map(match => match[0]).find(input => input.includes(`value="${type}"`));

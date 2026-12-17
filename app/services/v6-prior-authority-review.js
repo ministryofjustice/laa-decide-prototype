@@ -1,6 +1,13 @@
 const reference = 'L-HMOR-MRS1';
 const collectionKeys = ['assigned-applications', 'completed-applications', 'open-applications-all', 'open-applications'];
-const refusalReason = 'There is little justification within the application regarding the amount of preparation requested, as this is much higher than we would expect for a report from this type of expert. Please provide detailed justification why this work requires such a lengthy amount of time.';
+const refusalReasons = [
+  'There is little justification within the application regarding the amount of preparation requested, as this is much higher than we would expect for a report from this type of expert. Please provide detailed justification why this work requires such a lengthy amount of time.',
+  'The application does not explain why the volume of records requires the preparation time requested. Please provide a breakdown of the records to be reviewed and the time needed for each part of the assessment.',
+  'The information provided does not sufficiently explain why the requested interview and preparation hours are necessary for this assessment. Please provide an itemised estimate and explain any factors that would extend the work.',
+  'The request does not provide enough detail about the questions the psychiatrist has been asked to address or why they require the preparation time claimed. Please provide the instructions and a breakdown of the proposed work.',
+  'The preparation time requested is substantially higher than expected, but the application does not describe the complexity of the case in enough detail to justify it. Please explain the additional work required and the time needed.',
+  'The estimate does not separate the time needed to review records, assess the client and prepare the report. Please provide an itemised breakdown and explain why the proposed hours are reasonable.'
+];
 const scenarios = [
   { ref: reference, firstName: 'Hannah', lastName: 'Morris', dob: '12 Jan 1980', submitted: '15 Dec 2026' },
   { ref: 'L-APAT-PAT1', firstName: 'Amira', lastName: 'Patel', dob: '08 Apr 1987', submitted: '15 Dec 2026' },
@@ -41,6 +48,13 @@ function findReview(data, requestedReference) {
     .find(application => application.ref === requestedReference && application.isPriorAuthorityReview);
 }
 
+function refusalReasonForReference(requestedReference) {
+  const index = scenarios.findIndex(scenario => scenario.ref === requestedReference);
+  if (index !== -1) return refusalReasons[index];
+  const hash = [...requestedReference].reduce((value, character) => (value * 31 + character.charCodeAt(0)) >>> 0, 0);
+  return refusalReasons[hash % refusalReasons.length];
+}
+
 function ensurePriorAuthorityReview(data) {
   const legacyReference = 'PA-REVIEW-001';
   for (const key of collectionKeys) {
@@ -62,6 +76,25 @@ function ensurePriorAuthorityReview(data) {
   data['open-applications-all'] = data['open-applications-all'] || [];
   data['completed-applications'] = data['completed-applications'] || [];
   scenarios.forEach((scenario, index) => ensureReviewScenario(data, scenario, reviewReasons[index]));
+  const reviews = collectionKeys.flatMap(key => data[key] || []).filter(application => application.isPriorAuthorityReview);
+  const decidedReferences = new Set(reviews.filter(review =>
+    review.decisionType || ['Granted', 'Refused'].includes(review.status)).map(review => review.ref));
+  for (const review of reviews) {
+    if (decidedReferences.has(review.ref) || review.reviewDetails?.refusalReason !== refusalReasons[0]) continue;
+    const updatedReason = refusalReasonForReference(review.ref);
+    review.reviewDetails.refusalReason = updatedReason;
+    for (const original of data['completed-applications']) {
+      if (original.ref === review.ref && original.isPriorAuthority && original.refusalReason === refusalReasons[0]) {
+        original.refusalReason = updatedReason;
+      }
+    }
+    const history = data['app-history']?.[review.ref] || [];
+    for (const event of history) {
+      if (event.action === 'Prior authority refused' && event.justification === refusalReasons[0]) {
+        event.justification = updatedReason;
+      }
+    }
+  }
 }
 
 function ensureOpenPriorAuthorityReviews(data, generateReference) {
@@ -91,6 +124,7 @@ function ensureOpenPriorAuthorityReviews(data, generateReference) {
 }
 
 function ensureReviewScenario(data, scenario, reason) {
+  const refusalReason = refusalReasonForReference(scenario.ref);
   const expert = {
     priorAuthorityType: 'Expert - Psychiatrist',
     expertName: 'Marley Calzoni',

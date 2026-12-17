@@ -55,7 +55,9 @@ Each review shares its original application's reference; the initial legal aid
 grant and original PA refusal remain unchanged. Reloading an undecided review's
 application details randomly selects a different mock reason for review. That
 reason is retained through the decision and Check your answers pages, and is
-kept unchanged once the review is decided.
+kept unchanged once the review is decided. The original refusal reason varies
+by application and remains consistent in the original decision, application
+history, review details and decision journey.
 
 Assign the review to Your list to use Make a decision. The decision page displays
 the review reason, original refusal and requested costs. Selecting

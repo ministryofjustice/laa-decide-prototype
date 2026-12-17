@@ -20,14 +20,57 @@ test('three new reviews each have a separate client, refused prior authority and
   assert.equal(reviews.length, 4);
   assert.equal(new Set(reviews.map(review => review.ref)).size, 4);
   assert.equal(new Set(reviews.map(review => review.firstName + ' ' + review.lastName)).size, 4);
+  assert.equal(new Set(reviews.map(review => review.reviewDetails.refusalReason)).size, 4);
   for (const review of reviews) {
     const related = data['completed-applications'].filter(application => application.ref === review.ref);
     assert.equal(related.length, 2);
     assert.equal(related.find(application => application.isPriorAuthority).status, 'Refused');
+    assert.equal(related.find(application => application.isPriorAuthority).refusalReason, review.reviewDetails.refusalReason);
+    assert.equal(data['app-history'][review.ref].find(event => event.action === 'Prior authority refused').justification, review.reviewDetails.refusalReason);
     assert.equal(related.find(application => !application.isPriorAuthority).status, 'Granted');
     assert.ok(related.every(application => application.firstName === review.firstName && application.lastName === review.lastName));
     assert.equal(data['app-history'][review.ref].filter(event => event.action === 'Prior authority review received').length, 1);
   }
+});
+
+test('existing undecided reviews migrate the old mock refusal consistently without changing completed or custom decisions', () => {
+  const data = {};
+  ensurePriorAuthorityReview(data);
+  const legacyReason = findReview(data, reference).reviewDetails.refusalReason;
+  const reviews = data['open-applications-all'];
+  for (const review of reviews) {
+    review.reviewDetails.refusalReason = legacyReason;
+    data['completed-applications'].find(application => application.ref === review.ref && application.isPriorAuthority).refusalReason = legacyReason;
+    data['app-history'][review.ref].find(event => event.action === 'Prior authority refused').justification = legacyReason;
+  }
+  data['assigned-applications'] = [structuredClone(reviews[1])];
+  const finishedReview = reviews[2];
+  finishedReview.status = 'Granted';
+  finishedReview.decisionType = 'Grant';
+  finishedReview.decisionExplanation = 'The additional evidence justifies the hours.';
+  data['completed-applications'].push(structuredClone(finishedReview));
+  data['open-applications-all'] = reviews.filter(review => review !== finishedReview);
+  const customReview = reviews[3];
+  customReview.reviewDetails.refusalReason = 'A previously recorded custom reason.';
+  const customOriginal = data['completed-applications'].find(application => application.ref === customReview.ref && application.isPriorAuthority);
+  customOriginal.refusalReason = customReview.reviewDetails.refusalReason;
+  const customHistory = data['app-history'][customReview.ref].find(event => event.action === 'Prior authority refused');
+  customHistory.justification = customReview.reviewDetails.refusalReason;
+
+  ensurePriorAuthorityReview(data);
+  const assigned = data['assigned-applications'][0];
+  assert.notEqual(assigned.reviewDetails.refusalReason, legacyReason);
+  assert.equal(data['open-applications-all'].find(application => application.ref === assigned.ref).reviewDetails.refusalReason, assigned.reviewDetails.refusalReason);
+  assert.equal(data['completed-applications'].find(application => application.ref === assigned.ref && application.isPriorAuthority).refusalReason, assigned.reviewDetails.refusalReason);
+  assert.equal(data['app-history'][assigned.ref].find(event => event.action === 'Prior authority refused').justification, assigned.reviewDetails.refusalReason);
+  assert.equal(findReview(data, finishedReview.ref).reviewDetails.refusalReason, legacyReason);
+  assert.equal(findReview(data, finishedReview.ref).decisionExplanation, 'The additional evidence justifies the hours.');
+  assert.equal(customReview.reviewDetails.refusalReason, 'A previously recorded custom reason.');
+  assert.equal(customOriginal.refusalReason, customReview.reviewDetails.refusalReason);
+  assert.equal(customHistory.justification, customReview.reviewDetails.refusalReason);
+  const snapshot = structuredClone(data);
+  ensurePriorAuthorityReview(data);
+  assert.deepEqual(data, snapshot);
 });
 
 test('review shares the original case reference and retains its separate outcome on refresh', () => {
@@ -74,6 +117,8 @@ test('open reviews are topped up without counting assigned reviews or reusing ex
     const related = data['completed-applications'].filter(application => application.ref === reference);
     assert.equal(related.length, 2);
     assert.equal(related.find(application => application.isPriorAuthority).status, 'Refused');
+    assert.equal(related.find(application => application.isPriorAuthority).refusalReason, review.reviewDetails.refusalReason);
+    assert.equal(data['app-history'][reference].find(event => event.action === 'Prior authority refused').justification, review.reviewDetails.refusalReason);
     assert.equal(related.find(application => !application.isPriorAuthority).status, 'Granted');
     assert.equal(data['app-history'][reference].find(event => event.action === 'Prior authority review received').justification, review.reviewDetails.reason);
   }
