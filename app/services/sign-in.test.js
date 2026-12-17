@@ -140,7 +140,17 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
       ['L-JWIL-WLS1', 'James', 'Wilson'],
       ['L-EBRO-BRW1', 'Ellie', 'Brown']
     ];
+    const refusalBanner = html => html.match(/<div class="govuk-inset-text" id="review-refusal-banner"[^>]*>[\s\S]*?<\/div>/)?.[0];
+    const refusalExcerpts = {
+      'Preparation time not justified': 'little justification',
+      'Volume of records not explained': 'volume of records',
+      'Interview time not justified': 'interview and preparation hours',
+      'Scope of assessment unclear': 'questions the psychiatrist',
+      'Case complexity not explained': 'complexity of the case',
+      'Cost breakdown not provided': 'estimate does not separate'
+    };
     const refusalSummaries = new Set();
+    const refusalCategories = new Set();
     for (const [reference, firstName, lastName] of additionalReviews) {
       assert.match(reviewRow(filteredReviews, reference), /Prior authority<br><strong>Review<\/strong>/);
       const details = await (await request('/v6-v6/application/' + reference)).text();
@@ -150,6 +160,11 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
       assert.ok(summaryValue(refreshedDetails, 'Reason for review'));
       assert.notEqual(summaryValue(refreshedDetails, 'Reason for review'), summaryValue(details, 'Reason for review'));
       assert.equal(summaryValue(refreshedDetails, 'Decision being reviewed'), summaryValue(details, 'Decision being reviewed'));
+      const category = refusalBanner(details)?.match(/Refusal reason: ([^<\n]+)/)?.[1].trim();
+      assert.ok(Object.hasOwn(refusalExcerpts, category), 'Banner displays a known refusal category');
+      assert.ok(summaryValue(details, 'Decision being reviewed').includes(refusalExcerpts[category]), 'Banner matches the original refusal explanation');
+      assert.ok(refusalBanner(refreshedDetails).includes(category), 'Refusal category remains stable on refresh');
+      refusalCategories.add(category);
       refusalSummaries.add(summaryValue(details, 'Decision being reviewed'));
       for (const document of ['new-evidence', 'instruction', 'court-order']) {
         assert.ok(refreshedDetails.includes('/review-evidence/' + document + '?reference=' + reference));
@@ -159,6 +174,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
       }
     }
     assert.equal(refusalSummaries.size, additionalReviews.length);
+    assert.equal(refusalCategories.size, additionalReviews.length);
     assert.equal((await request('/v6-v6/review-evidence/new-evidence?reference=not-a-review')).status, 404);
     const newReviewReference = additionalReviews[0][0];
     const newReviewDetails = await (await request('/v6-v6/application/' + newReviewReference)).text();
@@ -184,6 +200,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     const unassignedReview = await request('/v6-v6/application/L-HMOR-MRS1');
     assert.equal(unassignedReview.status, 200);
     const unassignedReviewHtml = await unassignedReview.text();
+    assert.match(refusalBanner(unassignedReviewHtml), /This prior authority was refused on 16 May 2026\. Refusal reason:/);
     const assignForm = unassignedReviewHtml.match(/<form id="addToListForm"[\s\S]*?<\/form>/)?.[0];
     assert.match(assignForm, /Assign to your list/);
     assert.doesNotMatch(assignForm, /govuk-button--secondary/);
@@ -205,6 +222,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     const reviewDetails = await request('/v6-v6/application/L-HMOR-MRS1');
     assert.equal(reviewDetails.status, 200);
     const reviewHtml = await reviewDetails.text();
+    assert.match(refusalBanner(reviewHtml), /refused on 16 May 2026/);
     for (const label of ['Application details', 'People', 'Application history', 'Prior authority review', 'Reason for review', 'Decision being reviewed', 'Refused 16 May 2026', 'Request details', 'Expert details', 'Expert cost', 'New_evidence_report.pdf']) {
       assert.ok(reviewHtml.includes(label), `Review details show ${label}`);
     }
@@ -222,8 +240,17 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal(reviewDecision.status, 200);
     const reviewDecisionHtml = await reviewDecision.text();
     assert.match(reviewDecisionHtml, /action="\/v6-v6\/expert-assessment\/decision-handler"/);
-    for (const label of ['Application reference', 'L-HMOR-MRS1', 'Prior authority review details', 'What is your overall decision?', 'Hours requested: 68', 'Hourly rate: £100.80', 'Amount claimed for this prior authority: £2284.80']) {
+    for (const label of ['Application reference', 'L-HMOR-MRS1', 'Prior authority review details', 'What is your overall decision?']) {
       assert.ok(reviewDecisionHtml.includes(label), `Review decision shows ${label}`);
+    }
+    for (const [decisionLabel, detailsLabel] of [
+      ['Hours requested', 'Hours requested'],
+      ['Hourly rate', 'Expert fee hourly rate'],
+      ['Amount claimed for this prior authority', 'Amount claimed for this prior authority']
+    ]) {
+      const value = summaryValue(reviewHtml, detailsLabel);
+      assert.ok(value, `Application details show ${detailsLabel}`);
+      assert.ok(reviewDecisionHtml.includes(`${decisionLabel}: ${value}`), `Decision matches ${detailsLabel}`);
     }
     assert.equal(summaryValue(reviewDecisionHtml, 'Status'), undefined);
     for (const label of ['Reason for review', 'Decision being reviewed']) {
@@ -281,6 +308,8 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.match(reviewConfirmationHtml, /View your list/);
     assert.match(reviewConfirmationHtml, /href="\/v6-v6\/application\/L-HMOR-MRS1#application-history">Add internal note/);
     const completedReviewHtml = await (await request('/v6-v6/application/L-HMOR-MRS1')).text();
+    assert.equal(refusalBanner(completedReviewHtml), undefined);
+    assert.equal(summaryValue(completedReviewHtml, 'Decision being reviewed'), summaryValue(reviewHtml, 'Decision being reviewed'));
     assert.match(completedReviewHtml.match(/<div id="prior-authority-status-tag-template"[\s\S]*?<\/div>/)?.[0], /Granted/);
     assert.match(completedReviewHtml, /The additional evidence justifies the requested expert report/);
     assert.match(completedReviewHtml.match(/id="prior-authority"[\s\S]*?id="application-history"/)?.[0], /govuk-tag--red">\s*Refused/);
@@ -335,6 +364,8 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal(refusedReview.headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
     await postReview('submit-assessment', {});
     const refusedReviewHtml = await (await request('/v6-v6/application/L-HMOR-MRS1')).text();
+    assert.equal(refusalBanner(refusedReviewHtml), undefined);
+    assert.ok(summaryValue(refusedReviewHtml, 'Decision being reviewed'));
     assert.match(refusedReviewHtml, /The new evidence does not justify the requested preparation time/);
     assert.match(refusedReviewHtml, /Prior authority review refused/);
     assert.match(refusedReviewHtml.match(/<div id="prior-authority-status-tag-template"[\s\S]*?<\/div>/)?.[0], /Refused/);

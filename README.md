@@ -50,14 +50,20 @@ larger sample without clearing assignments or decisions.
 
 Opening the review selects the Prior authority tab. Review details, the provider's
 reason and new evidence appear above the original refused request, expert costs
-and original evidence. Evidence opens local mock documents in a new tab.
+and original evidence. While the review is undecided, a short banner shows the
+original refusal date and category. It disappears when the review is decided;
+the full original decision remains in Review details. Evidence opens local mock
+documents in a new tab.
 Each review shares its original application's reference; the initial legal aid
 grant and original PA refusal remain unchanged. Reloading an undecided review's
 application details randomly selects a different mock reason for review. That
 reason is retained through the decision and Check your answers pages, and is
-kept unchanged once the review is decided. The original refusal reason varies
-by application and remains consistent in the original decision, application
-history, review details and decision journey.
+kept unchanged once the review is decided. Each new mock application receives
+a randomly selected original refusal reason. Its banner category matches the
+full explanation and remains consistent in the original decision, application
+history, review details and decision journey. Mock reviews also have randomised
+hours and hourly rates; the total and three-party share are calculated from
+those figures and stay consistent across the linked applications.
 
 Assign the review to Your list to use Make a decision. The decision page displays
 the review reason, original refusal and requested costs. Selecting

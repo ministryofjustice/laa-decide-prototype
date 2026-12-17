@@ -1,6 +1,10 @@
 <h2 class="govuk-heading-m">Prior authority review</h2>
 
-<div class="govuk-inset-text">{{ priorAuthorityReview.reviewDetails.refusalReason }}</div>
+{% if not priorAuthorityReview.decisionType and priorAuthorityReview.status != 'Granted' and priorAuthorityReview.status != 'Refused' %}
+  <div class="govuk-inset-text" id="review-refusal-banner" style="border-color: #1d70b8;">
+    This prior authority was refused on {{ priorAuthorityReview.reviewDetails.previousDecisionDate }}.{% if priorAuthorityReview.reviewDetails.refusalCategory %} Refusal reason: {{ priorAuthorityReview.reviewDetails.refusalCategory }}{% endif %}
+  </div>
+{% endif %}
 
 <div class="govuk-summary-card" id="review-details">
   <div class="govuk-summary-card__title-wrapper">

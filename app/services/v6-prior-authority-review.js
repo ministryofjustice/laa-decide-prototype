@@ -1,12 +1,12 @@
 const reference = 'L-HMOR-MRS1';
 const collectionKeys = ['assigned-applications', 'completed-applications', 'open-applications-all', 'open-applications'];
 const refusalReasons = [
-  'There is little justification within the application regarding the amount of preparation requested, as this is much higher than we would expect for a report from this type of expert. Please provide detailed justification why this work requires such a lengthy amount of time.',
-  'The application does not explain why the volume of records requires the preparation time requested. Please provide a breakdown of the records to be reviewed and the time needed for each part of the assessment.',
-  'The information provided does not sufficiently explain why the requested interview and preparation hours are necessary for this assessment. Please provide an itemised estimate and explain any factors that would extend the work.',
-  'The request does not provide enough detail about the questions the psychiatrist has been asked to address or why they require the preparation time claimed. Please provide the instructions and a breakdown of the proposed work.',
-  'The preparation time requested is substantially higher than expected, but the application does not describe the complexity of the case in enough detail to justify it. Please explain the additional work required and the time needed.',
-  'The estimate does not separate the time needed to review records, assess the client and prepare the report. Please provide an itemised breakdown and explain why the proposed hours are reasonable.'
+  { category: 'Preparation time not justified', explanation: 'There is little justification within the application regarding the amount of preparation requested, as this is much higher than we would expect for a report from this type of expert. Please provide detailed justification why this work requires such a lengthy amount of time.' },
+  { category: 'Volume of records not explained', explanation: 'The application does not explain why the volume of records requires the preparation time requested. Please provide a breakdown of the records to be reviewed and the time needed for each part of the assessment.' },
+  { category: 'Interview time not justified', explanation: 'The information provided does not sufficiently explain why the requested interview and preparation hours are necessary for this assessment. Please provide an itemised estimate and explain any factors that would extend the work.' },
+  { category: 'Scope of assessment unclear', explanation: 'The request does not provide enough detail about the questions the psychiatrist has been asked to address or why they require the preparation time claimed. Please provide the instructions and a breakdown of the proposed work.' },
+  { category: 'Case complexity not explained', explanation: 'The preparation time requested is substantially higher than expected, but the application does not describe the complexity of the case in enough detail to justify it. Please explain the additional work required and the time needed.' },
+  { category: 'Cost breakdown not provided', explanation: 'The estimate does not separate the time needed to review records, assess the client and prepare the report. Please provide an itemised breakdown and explain why the proposed hours are reasonable.' }
 ];
 const scenarios = [
   { ref: reference, firstName: 'Hannah', lastName: 'Morris', dob: '12 Jan 1980', submitted: '15 Dec 2026' },
@@ -22,13 +22,22 @@ const reviewReasons = [
   'The original request did not clearly separate the time needed to review records, interview the client and prepare the report. I have provided a revised breakdown to justify the requested hours.',
   'I believe relevant information about the complexity of the case was overlooked in the original assessment. I have highlighted this information and explained how it affects the preparation time.'
 ];
+const legacyCosts = {
+  expertHours: '68',
+  expertMinutes: '00',
+  expertRate: '100.80',
+  expertRequestedAmount: '6854.40',
+  apportioned: true,
+  numberOfParties: '3',
+  amountClaimedForPriorAuthority: '2284.80'
+};
 const documents = {
   'new-evidence': {
     title: 'New evidence report',
     date: '14 December 2026',
     paragraphs: [
       'The provider has supplied further information in support of the request for a psychiatric assessment.',
-      'The expert estimates 68 hours of work, including reviewing case records, interviewing the client and preparing a report. The provider asks for the original refusal to be reconsidered in light of this breakdown.'
+      'The expert estimates time for reviewing case records, interviewing the client and preparing a report. The provider asks for the original refusal to be reconsidered in light of this breakdown.'
     ]
   },
   instruction: {
@@ -50,9 +59,47 @@ function findReview(data, requestedReference) {
 
 function refusalReasonForReference(requestedReference) {
   const index = scenarios.findIndex(scenario => scenario.ref === requestedReference);
-  if (index !== -1) return refusalReasons[index];
+  if (index !== -1) return refusalReasons[index].explanation;
   const hash = [...requestedReference].reduce((value, character) => (value * 31 + character.charCodeAt(0)) >>> 0, 0);
-  return refusalReasons[hash % refusalReasons.length];
+  return refusalReasons[hash % refusalReasons.length].explanation;
+}
+
+function addMockRefusalCategory(review) {
+  if (!review.reviewDetails) return;
+  const reason = refusalReasons.find(item => item.explanation === review.reviewDetails.refusalReason);
+  if (reason && (!review.reviewDetails.refusalCategory || review.reviewDetails.refusalCategory === 'Insufficient information')) {
+    review.reviewDetails.refusalCategory = reason.category;
+  }
+}
+
+function selectRefusalReason(data) {
+  const used = new Set((data['open-applications-all'] || [])
+    .filter(application => application.isPriorAuthorityReview)
+    .map(application => application.reviewDetails?.refusalReason));
+  const unused = refusalReasons.filter(reason => !used.has(reason.explanation));
+  const options = unused.length ? unused : refusalReasons;
+  return options[Math.floor(Math.random() * options.length)].explanation;
+}
+
+function selectExpertCosts(data) {
+  const reviews = collectionKeys.flatMap(key => data[key] || []).filter(application => application.isPriorAuthorityReview);
+  const chooseUnused = (options, field) => {
+    const unused = options.filter(option => !reviews.some(review => review[field] === option));
+    const available = unused.length ? unused : options;
+    return available[Math.floor(Math.random() * available.length)];
+  };
+  const expertHours = chooseUnused(['36', '42', '48', '54', '60', '72', '78', '84'], 'expertHours');
+  const expertRate = chooseUnused(['90.00', '100.80', '110.00', '120.00', '125.00', '135.00'], 'expertRate');
+  const totalPence = Number(expertHours) * Math.round(Number(expertRate) * 100);
+  return {
+    expertHours,
+    expertMinutes: '00',
+    expertRate,
+    expertRequestedAmount: (totalPence / 100).toFixed(2),
+    apportioned: true,
+    numberOfParties: '3',
+    amountClaimedForPriorAuthority: (Math.round(totalPence / 3) / 100).toFixed(2)
+  };
 }
 
 function ensurePriorAuthorityReview(data) {
@@ -79,21 +126,36 @@ function ensurePriorAuthorityReview(data) {
   const reviews = collectionKeys.flatMap(key => data[key] || []).filter(application => application.isPriorAuthorityReview);
   const decidedReferences = new Set(reviews.filter(review =>
     review.decisionType || ['Granted', 'Refused'].includes(review.status)).map(review => review.ref));
+  for (const reference of new Set(reviews.map(review => review.ref))) {
+    const copies = reviews.filter(review => review.ref === reference);
+    const originals = data['completed-applications'].filter(application => application.ref === reference && application.isPriorAuthority);
+    const matchesLegacyCosts = application => Object.entries(legacyCosts).every(([key, value]) => application[key] === value);
+    if (!decidedReferences.has(reference) && copies.every(review => !review.mockExpertCostsVersion && matchesLegacyCosts(review))
+      && originals.every(matchesLegacyCosts)) {
+      const costs = selectExpertCosts(data);
+      for (const application of [...copies, ...originals]) Object.assign(application, costs);
+    }
+    for (const review of copies) review.mockExpertCostsVersion = 1;
+  }
   for (const review of reviews) {
-    if (decidedReferences.has(review.ref) || review.reviewDetails?.refusalReason !== refusalReasons[0]) continue;
-    const updatedReason = refusalReasonForReference(review.ref);
-    review.reviewDetails.refusalReason = updatedReason;
-    for (const original of data['completed-applications']) {
-      if (original.ref === review.ref && original.isPriorAuthority && original.refusalReason === refusalReasons[0]) {
-        original.refusalReason = updatedReason;
+    if (!review.reviewDetails) continue;
+    if (!review.reviewDetails.mockRefusalVersion && !decidedReferences.has(review.ref) && review.reviewDetails.refusalReason === refusalReasons[0].explanation) {
+      const updatedReason = refusalReasonForReference(review.ref);
+      review.reviewDetails.refusalReason = updatedReason;
+      for (const original of data['completed-applications']) {
+        if (original.ref === review.ref && original.isPriorAuthority && original.refusalReason === refusalReasons[0].explanation) {
+          original.refusalReason = updatedReason;
+        }
+      }
+      const history = data['app-history']?.[review.ref] || [];
+      for (const event of history) {
+        if (event.action === 'Prior authority refused' && event.justification === refusalReasons[0].explanation) {
+          event.justification = updatedReason;
+        }
       }
     }
-    const history = data['app-history']?.[review.ref] || [];
-    for (const event of history) {
-      if (event.action === 'Prior authority refused' && event.justification === refusalReasons[0]) {
-        event.justification = updatedReason;
-      }
-    }
+    addMockRefusalCategory(review);
+    review.reviewDetails.mockRefusalVersion = 1;
   }
 }
 
@@ -124,19 +186,13 @@ function ensureOpenPriorAuthorityReviews(data, generateReference) {
 }
 
 function ensureReviewScenario(data, scenario, reason) {
-  const refusalReason = refusalReasonForReference(scenario.ref);
+  let review = findReview(data, scenario.ref);
   const expert = {
     priorAuthorityType: 'Expert - Psychiatrist',
     expertName: 'Marley Calzoni',
     expertType: 'Psychiatrist',
     expertLocation: 'SW2 1YA',
-    expertHours: '68',
-    expertMinutes: '00',
-    expertRate: '100.80',
-    expertRequestedAmount: '6854.40',
-    apportioned: true,
-    numberOfParties: '3',
-    amountClaimedForPriorAuthority: '2284.80',
+    ...(review ? legacyCosts : selectExpertCosts(data)),
     expertJustification: 'Expert required to undertake psychiatric assessment on client, ordered by the court'
   };
   const reference = scenario.ref;
@@ -147,12 +203,14 @@ function ensureReviewScenario(data, scenario, reason) {
     delegatedFunctions: 'N/A',
     matterType: { title: 'Family', subtext: 'Special Children Act' }
   };
-  let review = findReview(data, reference);
   if (!review) {
     review = { ...client, type: 'Prior authority review', isPriorAuthorityReview: true, isPriorAuthority: false, isRedetermination: false };
+    review.reviewDetails = { refusalReason: selectRefusalReason(data), mockRefusalVersion: 1 };
+    review.mockExpertCostsVersion = 1;
     data['open-applications-all'].push(review);
   }
-  Object.assign(review, expert, {
+  const refusalReason = review.reviewDetails?.refusalReason || refusalReasonForReference(reference);
+  Object.assign(review, { ...expert, ...review }, {
     submitted: scenario.submitted,
     reviewDetails: {
       reason,
@@ -164,9 +222,10 @@ function ensureReviewScenario(data, scenario, reason) {
       ...review.reviewDetails
     }
   });
+  addMockRefusalCategory(review);
   if (!data['completed-applications'].some(application => application.ref === reference && application.isPriorAuthority)) {
     data['completed-applications'].push({
-      ...client, ...expert, type: 'Prior authority', isPriorAuthority: true,
+      ...client, ...expert, ...Object.fromEntries(Object.keys(legacyCosts).map(key => [key, review[key]])), type: 'Prior authority', isPriorAuthority: true,
       submitted: '15 Feb 2026', status: 'Refused', decisionType: 'Refuse',
       decisionDate: '16 May 2026', refusalReason
     });
