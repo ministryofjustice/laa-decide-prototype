@@ -25,14 +25,9 @@ In the `app/views` folder, there are a number of different prototype views. `sta
 
 ## Version 6 prototype
 
-Version 6 has its own password screen, reached from Start version 6 or any direct
-Version 6 link. Set `VERSION_6_PASSWORD` in the local, Git-ignored `.env` file and
-restart the development server. Configure the same environment variable through
-the deployment's secret configuration for published environments; do not put the
-password in source control. Without it, Version 6 remains unavailable.
-Access is retained in the browser's prototype session until Version 6 sign-out,
-session expiry or a password change. The gate also applies in local development.
-The existing site-wide Prototype Kit password and other versions are unchanged.
+Version 6 does not currently have a separate password. Published environments
+retain the existing site-wide Prototype Kit sign-in, which also protects direct
+Version 6 links. Local development follows the Kit's normal authentication settings.
 
 Version 6 (`/v6-v6/open-applications`) reuses the Version 5 Open applications
 table, filters and assignment flow, with **Prior authority review** added as a

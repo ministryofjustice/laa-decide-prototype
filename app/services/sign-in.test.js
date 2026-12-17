@@ -6,14 +6,13 @@ const path = require('node:path');
 const { createAssignmentQueue } = require('../assets/javascripts/v6-assignment-queue');
 
 test('one branded Kit sign-in protects direct links and preserves casework on sign-out', async () => {
-  const versionSixTestPassword = 'version-six-test-password';
   const server = spawn(process.execPath, ['-e', `
     const app = require('govuk-prototype-kit/server');
     const server = app.listen(0, '127.0.0.1', () => console.log('TEST_PORT=' + server.address().port));
   `], {
     cwd: path.join(__dirname, '../..'),
     env: { ...process.env, NODE_ENV: 'production', USE_HTTPS: 'false', USE_AUTH: 'true',
-      PASSWORD: 'local-test-password', PASSWORD_KEYS: '', VERSION_6_PASSWORD: versionSixTestPassword },
+      PASSWORD: 'local-test-password', PASSWORD_KEYS: '', VERSION_6_PASSWORD: '' },
     stdio: ['ignore', 'pipe', 'pipe']
   });
 
@@ -47,14 +46,6 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     });
   }
 
-  async function unlockVersionSix(password = versionSixTestPassword) {
-    return request('/v6-v6/password', {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ _version6Password: password })
-    });
-  }
-
   try {
     const port = await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error(`Server did not start: ${output}`)), 15000);
@@ -77,6 +68,13 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     const signInUrl = new URL(blocked.headers.get('location'), base);
     assert.equal(signInUrl.pathname, '/manage-prototype/password');
     assert.equal(signInUrl.searchParams.get('returnURL'), directLink);
+    for (const route of ['/v6-v6/open-applications', '/v6-v6/application/L-HMOR-MRS1', '/v6-v6/review-evidence/new-evidence']) {
+      const protectedResponse = await request(route);
+      assert.equal(protectedResponse.status, 302);
+      const redirect = new URL(protectedResponse.headers.get('location'), base);
+      assert.equal(redirect.pathname, '/manage-prototype/password');
+      assert.equal(redirect.searchParams.get('returnURL'), route);
+    }
 
     const page = await (await request(signInUrl.pathname + signInUrl.search)).text();
     assert.match(page, /Civil Decide: Caseworker Journey[\s\S]*Civil Decide prototype/);
@@ -111,26 +109,8 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.ok(versionSixCard, 'Version 6 card is displayed');
     assert.match(versionSixCard[0], /prior authority review applications/);
 
-    for (const route of ['/open-applications', '/application/L-HMOR-MRS1', '/review-evidence/new-evidence',
-      '/expert-assessment/decision?reference=L-HMOR-MRS1', '/add-application/L-HMOR-MRS1',
-      '/open-applications?version6Access=true']) {
-      const protectedVersionSix = await request('/v6-v6' + route);
-      assert.equal(protectedVersionSix.status, 302);
-      assert.equal(protectedVersionSix.headers.get('location'), '/v6-v6/password');
-    }
-    const versionSixPasswordPage = await request('/v6-v6/password');
-    assert.equal(versionSixPasswordPage.status, 200);
-    assert.match(await versionSixPasswordPage.text(), /name="_version6Password" type="password"/);
-    const missingVersionSixPassword = await unlockVersionSix('');
-    assert.equal(missingVersionSixPassword.status, 400);
-    assert.match(await missingVersionSixPassword.text(), /Enter the Version 6 password/);
-    const incorrectVersionSixPassword = await unlockVersionSix('incorrect-version-six-password');
-    assert.equal(incorrectVersionSixPassword.status, 400);
-    assert.match(await incorrectVersionSixPassword.text(), /The password is not correct/);
-    assert.equal((await request('/v6-v6/open-applications')).status, 302);
-    assert.equal((await request('/v6-v5/open-applications')).status, 200);
-    const versionSixUnlocked = await unlockVersionSix();
-    assert.equal(versionSixUnlocked.headers.get('location'), '/v6-v6/open-applications');
+    assert.match(versionSixCard[0], /href="\/v6-v6\/open-applications"/);
+    assert.equal((await request('/v6-v6/password')).headers.get('location'), '/v6-v6/open-applications');
     const versionSixResponse = await request('/v6-v6/open-applications');
     assert.equal(versionSixResponse.status, 200);
     assert.equal(versionSixResponse.headers.get('cache-control'), 'no-store');
@@ -339,9 +319,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     const grantedReviewCookies = new Map(cookies);
     cookies.clear();
     await signIn('local-test-password');
-    assert.equal((await request('/v6-v6/open-applications')).status, 302);
-    await unlockVersionSix();
-    await request('/v6-v6/open-applications');
+    assert.equal((await request('/v6-v6/open-applications')).status, 200);
     await request('/v6-v6/add-application/L-HMOR-MRS1?isPriorAuthority=false&isRedetermination=false', {
       headers: { 'X-Requested-With': 'XMLHttpRequest' }
     });
@@ -363,9 +341,9 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.match(await (await request(savedNote.headers.get('location'))).text(), /Internal review follow-up note/);
     const versionSixSignOut = await request('/v6-v6/sign-out');
     assert.equal(versionSixSignOut.headers.get('location'), '/manage-prototype/password?returnURL=%2F');
+    assert.match((await request('/v6-v6/open-applications')).headers.get('location'), /\/manage-prototype\/password/);
     await signIn('local-test-password');
-    assert.equal((await request('/v6-v6/open-applications')).headers.get('location'), '/v6-v6/password');
-    await unlockVersionSix();
+    assert.equal((await request('/v6-v6/open-applications')).status, 200);
     const retainedReview = await (await request('/v6-v6/application/L-HMOR-MRS1')).text();
     assert.match(retainedReview, /The new evidence does not justify the requested preparation time/);
     assert.match(retainedReview, /Internal review follow-up note/);
@@ -876,9 +854,9 @@ test('local sign-out accepts the configured development password', async () => {
     });
     assert.equal(signIn.headers.get('location'), '/');
     assert.equal((await fetch(base)).status, 200);
-    const unavailableVersionSix = await fetch(`${base}/v6-v6/open-applications`, { redirect: 'manual' });
-    assert.equal(unavailableVersionSix.status, 503);
-    assert.match(await unavailableVersionSix.text(), /Version 6 access is not configured/);
+    const versionSix = await fetch(`${base}/v6-v6/open-applications`, { redirect: 'manual' });
+    assert.equal(versionSix.status, 200);
+    assert.match(await versionSix.text(), /<h1[^>]*>Open applications<\/h1>/);
   } finally {
     if (server.exitCode === null && server.signalCode === null) {
       server.kill();
