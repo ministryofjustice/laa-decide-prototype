@@ -14,7 +14,7 @@
         text: "jonaan.barton@law.com"
       },
       {
-        href: '/v6-v5/sign-out',
+        href: journeyBase ~ '/sign-out',
         text: "Sign out"
       }
     ]
@@ -32,7 +32,7 @@
               <a class="moj-primary-navigation__link" href="#">Open applications</a>
             </li>
             <li class="moj-primary-navigation__item">
-              <a class="moj-primary-navigation__link" aria-current="page" href="/v6-v5/yourlist">Your list</a>
+              <a class="moj-primary-navigation__link" aria-current="page" href="{{ journeyBase }}/yourlist">Your list</a>
             </li>
             <li class="moj-primary-navigation__item">
               <a class="moj-primary-navigation__link" href="#">Search</a>
@@ -51,7 +51,7 @@
     },
     html: 'This is a new service – your <a class="govuk-link" href="#">feedback</a> will help us to improve it.'
   }) }}
-  <a href="{% if reference %}/v6-v5/reassign?reference={{ reference }}&isPriorAuthority={{ isPriorAuthority and 'true' or 'false' }}{% else %}/v6-v5/reassign{% endif %}" class="govuk-back-link">Back</a>
+  <a href="{% if reference %}{{ journeyBase }}/reassign?reference={{ reference }}&isPriorAuthority={{ isPriorAuthority and 'true' or 'false' }}{% else %}{{ journeyBase }}/reassign{% endif %}" class="govuk-back-link">Back</a>
 {% endblock %}
 
 {% block content %}
@@ -64,7 +64,7 @@
         <h2 class="govuk-summary-card__title">Reassignment details</h2>
         <ul class="govuk-summary-card__actions">
           <li class="govuk-summary-card__action">
-            <a class="govuk-link" href="/v6-v5/reassign?reference={{ reference }}&isPriorAuthority={{ isPriorAuthority and 'true' or 'false' }}">
+            <a class="govuk-link" href="{{ journeyBase }}/reassign?reference={{ reference }}&isPriorAuthority={{ isPriorAuthority and 'true' or 'false' }}">
               Change<span class="govuk-visually-hidden"> reassignment details</span>
             </a>
           </li>
@@ -80,7 +80,7 @@
               {{ data['reassign-to'] or 'Jim Jones' }}
             </dd>
             <dd class="govuk-summary-list__actions">
-              <a class="govuk-link" href="/v6-v5/reassign?reference={{ reference }}&isPriorAuthority={{ isPriorAuthority and 'true' or 'false' }}">
+              <a class="govuk-link" href="{{ journeyBase }}/reassign?reference={{ reference }}&isPriorAuthority={{ isPriorAuthority and 'true' or 'false' }}">
                 Change<span class="govuk-visually-hidden"> who to reassign to</span>
               </a>
             </dd>
@@ -116,7 +116,7 @@
               {{ data['decision-explanation'] }}
             </dd>
             <dd class="govuk-summary-list__actions">
-              <a class="govuk-link" href="/v6-v5/reassign?reference={{ reference }}&isPriorAuthority={{ isPriorAuthority and 'true' or 'false' }}">
+              <a class="govuk-link" href="{{ journeyBase }}/reassign?reference={{ reference }}&isPriorAuthority={{ isPriorAuthority and 'true' or 'false' }}">
                 Change<span class="govuk-visually-hidden"> explanation</span>
               </a>
             </dd>
@@ -126,7 +126,7 @@
       </div>
     </div>
 
-    <form action="/v6-v5/your-list" method="post" novalidate>
+    <form action="{{ journeyBase }}/your-list" method="post" novalidate>
       <input type="hidden" name="reassigned" value="true">
       <input type="hidden" name="reassign-to" value="{{ data['reassign-to'] }}">
       <input type="hidden" name="reference" value="{{ reference }}">

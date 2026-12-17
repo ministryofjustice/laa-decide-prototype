@@ -8,6 +8,14 @@ const router = govukPrototypeKit.requests.setupRouter()
 const { sortApplicationsBySubmittedDate } = require('../services/application.service')
 const { currentCaseworker, colleagues, ensureColleagueLists, findColleague } = require('../services/consolidated-colleague-lists')
 const { scenarios: repeatableExperts, ensureRepeatableExperts } = require('../services/consolidated-repeatable-experts')
+const { ensureTestingScenarios, resetCompletedLouiseScenario } = require('../services/v5-testing-scenarios')
+const { groupRedeterminationApplications, getRedeterminationsForReference } = require('../services/group-redetermination-applications')
+
+function stakeholderProceedings(data) {
+  const proceedings = data['consolidated-proceedings-v6'] || (data['consolidated-proceedings-v6'] = {});
+  ensureTestingScenarios(proceedings);
+  return proceedings;
+}
 
 router.use(function(req, res, next) {
   const data = req.session.data;
@@ -1393,7 +1401,11 @@ router.get('/open-applications', function(req, res) {
       req.session.data['completed-applications'].push(a);
     });
   }
-  if (consolidated) ensureRepeatableExperts(req.session.data);
+  if (consolidated) {
+    ensureRepeatableExperts(req.session.data);
+    const proceedings = stakeholderProceedings(req.session.data);
+    resetCompletedLouiseScenario(proceedings);
+  }
 
   let applications = [...req.session.data['open-applications-all']]
     .filter(app => !app.isRedetermination);
@@ -1470,10 +1482,16 @@ router.get('/open-applications', function(req, res) {
   // Remove applications already in a caseworker's list from open applications.
   const assignedKeys = new Set((req.session.data['assigned-applications'] || []).map(app => `${app.ref}|${Boolean(app.isPriorAuthority)}`));
   applications = applications.filter(app => !assignedKeys.has(`${app.ref}|${Boolean(app.isPriorAuthority)}`));
+  if (consolidated) {
+    const proceedings = stakeholderProceedings(req.session.data);
+    applications = applications.concat(groupRedeterminationApplications(
+      proceedings['open-applications-all'].filter(app => app.isRedetermination)
+    ));
+  }
   
   // Restore any stored decisions from decision-store
   if (req.session.data['decision-store']) {
-    applications.forEach(app => {
+    applications.filter(app => !app.isRedetermination).forEach(app => {
       restoreDecisionData(app, req.session.data['decision-store']);
     });
   }
@@ -1514,8 +1532,9 @@ router.get('/open-applications', function(req, res) {
     if (selectedTypes.length > 0) {
       filteredApps = filteredApps.filter(app => {
         for (let type of selectedTypes) {
-          if (type === 'initial' && !app.isPriorAuthority) return true;
+          if (type === 'initial' && !app.isPriorAuthority && !app.isRedetermination) return true;
           if (type === 'prior' && app.isPriorAuthority) return true;
+          if (type === 'proceedings' && app.isRedetermination) return true;
         }
         return false;
       });
@@ -1567,7 +1586,7 @@ router.get('/open-applications', function(req, res) {
 
   if (consolidated) {
     filteredApps = filteredApps.filter(app => {
-      return !app.isRedetermination && (!app.priorAuthorityType || !app.priorAuthorityType.includes('Counsel'));
+      return !app.priorAuthorityType || !app.priorAuthorityType.includes('Counsel');
     });
   }
   
@@ -1575,7 +1594,7 @@ router.get('/open-applications', function(req, res) {
   filteredApps = sortApplicationsBySubmittedDate(filteredApps);
   
   // Keep full, unfiltered open applications in session for routes like search and add-by-reference.
-  req.session.data['open-applications'] = applications;
+  req.session.data['open-applications'] = applications.filter(app => !app.isRedetermination);
   
   res.render('v6/open-applications.njk', { 
     pageTitle: 'Open applications',
@@ -1758,10 +1777,16 @@ router.get('/yourlist', function(req, res) {
     });
   }
   
+  const applications = [...req.session.data['assigned-applications']];
+  if (req.session.data['consolidated-v6'] === true) {
+    applications.push(...groupRedeterminationApplications(
+      (stakeholderProceedings(req.session.data)['assigned-applications'] || []).filter(app => app.isRedetermination)
+    ));
+  }
   res.render('v6/my-applications.html', { 
     pageTitle: 'Your list',
     consolidated: req.session.data['consolidated-v6'] === true,
-    applications: req.session.data['assigned-applications'],
+    applications,
     reassigned: reassigned,
     reassignedTo: reassignedTo,
     reassignedCaseCount: reassignedCaseCount
@@ -2776,10 +2801,26 @@ router.get('/search', function(req, res) {
         }
       });
     }
+    if (consolidated && !req.query.linkToReference) {
+      const proceedings = stakeholderProceedings(req.session.data);
+      const allProceedings = ['open-applications-all', 'assigned-applications', 'completed-applications']
+        .flatMap(key => proceedings[key] || []).filter(app => app.isRedetermination);
+      groupRedeterminationApplications(allProceedings).forEach(app => {
+        const requests = getRedeterminationsForReference(proceedings, app.ref);
+        const resolved = requests.length && requests.every(request => ['Granted', 'Refused'].includes(request.status));
+        const statuses = new Set(requests.map(request => request.status));
+        uniqueApps[`${app.ref}|proceedings`] = {
+          ...app,
+          status: resolved ? (statuses.size === 1 ? requests[0].status : 'Completed') : undefined,
+          caseworker: (proceedings['assigned-applications'] || []).find(item =>
+            item.ref === app.ref && item.isRedetermination)?.caseworker
+        };
+      });
+    }
     
     // Restore any stored decisions from decision-store
     if (req.session.data['decision-store']) {
-      Object.values(uniqueApps).forEach(app => {
+      Object.values(uniqueApps).filter(app => !app.isRedetermination).forEach(app => {
         restoreDecisionData(app, req.session.data['decision-store']);
       });
     }
@@ -2812,6 +2853,9 @@ router.get('/search', function(req, res) {
       } else if (app.status === 'Under Review') {
         outcome = 'Under Review';
         outcomeClass = 'yellow';
+      } else if (app.status === 'Completed') {
+        outcome = 'Completed';
+        outcomeClass = 'green';
       }
       
       const firm = app.firm || app.providerFirm
@@ -2822,17 +2866,18 @@ router.get('/search', function(req, res) {
       return {
         ref: app.ref,
         isPriorAuthority: Boolean(app.isPriorAuthority),
+        isRedetermination: Boolean(app.isRedetermination),
         firstName: app.firstName,
         lastName: app.lastName,
         dob: app.dob,
         submitted: app.submitted,
-        type: app.type || (app.isPriorAuthority ? 'Prior authority' : 'Initial application'),
+        type: app.isRedetermination ? 'Add proceedings' : app.type || (app.isPriorAuthority ? 'Prior authority' : 'Initial application'),
         delegatedFunctions: app.delegatedFunctions || (app.isPriorAuthority ? 'N/A' : 'Used'),
         matterTypeTitle: app.matterType && app.matterType.title,
         matterTypeSubtext: app.matterType && app.matterType.subtext,
         firmName: firmName,
         firmNumber: firmNumber || 'OK514R',
-        assignedCaseworker: consolidated && ((req.session.data['assigned-applications'] || []).some(assigned => applicationVariantKey(assigned) === applicationVariantKey(app))
+        assignedCaseworker: app.isRedetermination ? app.caseworker : consolidated && ((req.session.data['assigned-applications'] || []).some(assigned => applicationVariantKey(assigned) === applicationVariantKey(app))
           || (req.session.data['consolidated-colleague-applications-v6'] || []).some(assigned => applicationVariantKey(assigned) === applicationVariantKey(app)))
           ? app.caseworker : null,
         outcome: outcome,

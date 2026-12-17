@@ -18,8 +18,8 @@
 {% endblock %}
 
 {% block header %}
-  {{ govukHeader({ homepageUrl: "#", productName: "Legal Aid Agency", navigationClasses: "govuk-header__navigation--end", navigation: [{ href: '#', text: "joann.barton@law.com" }, { href: '/v6-v5/sign-out', text: "Sign out" }] }) }}
-  {{ mojPrimaryNavigation({ label: 'Primary navigation', items: [{ text: 'Decide if an applicant can get legal aid', href: '#' }, { text: 'Open applications', href: '/v6-v5/open-applications' }, { text: 'Your list', href: '/v6-v5/yourlist' }, { text: 'Search', href: '/v6-v5/search' }] }) }}
+  {{ govukHeader({ homepageUrl: "#", productName: "Legal Aid Agency", navigationClasses: "govuk-header__navigation--end", navigation: [{ href: '#', text: "joann.barton@law.com" }, { href: journeyBase ~ '/sign-out', text: "Sign out" }] }) }}
+  {{ mojPrimaryNavigation({ label: 'Primary navigation', items: [{ text: 'Decide if an applicant can get legal aid', href: '#' }, { text: 'Open applications', href: journeyBase ~ '/open-applications' }, { text: 'Your list', href: journeyBase ~ '/yourlist' }, { text: 'Search', href: journeyBase ~ '/search' }] }) }}
 {% endblock %}
 
 {% block content %}
@@ -31,6 +31,6 @@
 <div class="govuk-grid-row"><div class="govuk-grid-column-two-thirds">
   <h2 class="govuk-heading-m">What happens next</h2>
   <p class="govuk-body">We have recorded your decision. The provider will be notified.</p>
-  {{ govukButton({ text: "Return to your list", href: "/v6-v5/yourlist" }) }}
+  {{ govukButton({ text: "Return to your list", href: journeyBase ~ "/yourlist" }) }}
 </div></div>
 {% endblock %}

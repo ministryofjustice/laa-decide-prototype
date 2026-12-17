@@ -3,7 +3,7 @@
 {% block pageTitle %}Assessment complete{% endblock %}
 {% block beforeContent %}
   {{ govukPhaseBanner({ tag: { text: "Beta" }, html: 'This is a new service - your <a class="govuk-link" href="#">feedback</a> will help us to improve it.' }) }}
-  {{ govukBackLink({ text: "Back to applications", href: "/v6-v5/open-applications" }) }}
+  {{ govukBackLink({ text: "Back to applications", href: navigationBase ~ "/open-applications" }) }}
 {% endblock %}
 {% block content %}
   <div class="govuk-grid-row"><div class="govuk-grid-column-two-thirds">
@@ -11,8 +11,8 @@
     <h2 class="govuk-heading-m">What happens next</h2>
     <p class="govuk-body">We've saved your decision and it has been sent to the provider.</p>
     <div class="govuk-button-group">
-      {{ govukButton({ text: "View your list", href: "/v6-v5/yourlist" }) }}
-      <a class="govuk-link" href="/v6-v5/application/{{ reference }}?focus=historyNote#application-history">Add internal note</a>
+      {{ govukButton({ text: "View your list", href: navigationBase ~ "/yourlist" }) }}
+      <a class="govuk-link" href="{{ journeyBase }}/application/{{ reference }}?isRedetermination=true&amp;focus=historyNote#application-history">Add internal note</a>
     </div>
   </div></div>
 {% endblock %}

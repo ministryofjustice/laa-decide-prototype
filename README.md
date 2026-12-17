@@ -23,6 +23,55 @@ environment's password.
 
 In the `app/views` folder, there are a number of different prototype views. `static` is the one that will be deployed and used when running this. All the others are historic versions. Confusingly, `latest` is in the fact the last `javascript` version, and not the actual latest. 
 
+## Version 6 prototype
+
+Version 6 has its own password screen, reached from Start version 6 or any direct
+Version 6 link. Set `VERSION_6_PASSWORD` in the local, Git-ignored `.env` file and
+restart the development server. Configure the same environment variable through
+the deployment's secret configuration for published environments; do not put the
+password in source control. Without it, Version 6 remains unavailable.
+Access is retained in the browser's prototype session until Version 6 sign-out,
+session expiry or a password change. The gate also applies in local development.
+The existing site-wide Prototype Kit password and other versions are unchanged.
+
+Version 6 (`/v6-v6/open-applications`) reuses the Version 5 Open applications
+table, filters and assignment flow, with **Prior authority review** added as a
+separate application type. Alongside the original `L-HMOR-MRS1` review, three
+additional mock reviews are available: `L-APAT-PAT1` (Amira Patel),
+`L-JWIL-WLS1` (James Wilson) and `L-EBRO-BRW1` (Ellie Brown). Each can be filtered,
+assigned to Your list and found through Search. Version 6 uses separate session
+data, leaving Version 5 unchanged. Assigned reviews leave Open applications;
+decided reviews remain available through Search rather than being reset.
+Returning to or refreshing Open applications tops up the PA review pool to at
+least three unassigned, undecided reviews. Replacements use new case references
+and include their own granted initial application, refused prior authority,
+review details, evidence links and history. Assigned and completed reviews are
+preserved, and refreshing a full pool does not generate extra reviews.
+The Version 6 starting list contains around 25 applications, with larger samples
+of initial applications, prior authorities and grouped requests alongside the
+reviews. Add proceedings, Increase cost limit and Increase scope limitation
+remain available through the existing filters. Existing sessions receive the
+larger sample without clearing assignments or decisions.
+
+Opening the review selects the Prior authority tab. Review details, the provider's
+reason and new evidence appear above the original refused request, expert costs
+and original evidence. Evidence opens local mock documents in a new tab.
+Each review shares its original application's reference; the initial legal aid
+grant and original PA refusal remain unchanged. Reloading an undecided review's
+application details randomly selects a different mock reason for review. That
+reason is retained through the decision and Check your answers pages, and is
+kept unchanged once the review is decided.
+
+Assign the review to Your list to use Make a decision. The decision page displays
+the review reason, original refusal and requested costs. Selecting
+Grant or Refuse reveals a required explanation (up to 10,000 characters).
+Continue goes directly to Check your answers, where Change returns to the saved
+decision and explanation. Submit decision records the outcome against the review
+only, then shows confirmation with View your list and Add internal note links.
+There is no amount-assessment step for a review. The review status and explanation
+persist on the details page and in Search; completing a
+review does not reset it. A fresh prototype session restores the undecided review.
+
 ## Version 5 testing scenario
 
 In `/v6-v5/open-applications`, `M-MDDT-WBYS` is a fixed mock application
@@ -59,6 +108,14 @@ decided, returning to Open applications resets this case to its original
 undecided state for another run. Its previous decisions, notes and proceeding
 edits are cleared; other cases are unaffected. The confirmation remains available
 until returning to Open applications.
+
+The stakeholder consolidated view includes independent copies of these four
+add-proceedings scenarios. They appear in Open applications and can be assigned,
+assessed, and found through Search. Assigning a request assigns its proceedings
+as a group. Decisions and notes are stored separately from Version 5 and from
+the stakeholder initial and prior authority applications. The same reset rules
+apply independently to each version. Reassignment to another caseworker is not
+available for stakeholder add-proceedings requests.
 
 In the stakeholder consolidated view, Your list includes an Assigned to others
 tab. Search the mock caseworkers by name or email to view their example cases

@@ -6,13 +6,14 @@ const path = require('node:path');
 const { createAssignmentQueue } = require('../assets/javascripts/v6-assignment-queue');
 
 test('one branded Kit sign-in protects direct links and preserves casework on sign-out', async () => {
+  const versionSixTestPassword = 'version-six-test-password';
   const server = spawn(process.execPath, ['-e', `
     const app = require('govuk-prototype-kit/server');
     const server = app.listen(0, '127.0.0.1', () => console.log('TEST_PORT=' + server.address().port));
   `], {
     cwd: path.join(__dirname, '../..'),
     env: { ...process.env, NODE_ENV: 'production', USE_HTTPS: 'false', USE_AUTH: 'true',
-      PASSWORD: 'local-test-password', PASSWORD_KEYS: '' },
+      PASSWORD: 'local-test-password', PASSWORD_KEYS: '', VERSION_6_PASSWORD: versionSixTestPassword },
     stdio: ['ignore', 'pipe', 'pipe']
   });
 
@@ -43,6 +44,14 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ password, returnURL })
+    });
+  }
+
+  async function unlockVersionSix(password = versionSixTestPassword) {
+    return request('/v6-v6/password', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _version6Password: password })
     });
   }
 
@@ -87,7 +96,281 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal((await request(directLink)).status, 200);
     const landing = await request('/');
     assert.equal(landing.status, 200);
-    assert.doesNotMatch(await landing.text(), /type="password"/);
+    const landingHtml = await landing.text();
+    assert.doesNotMatch(landingHtml, /type="password"/);
+    const versionFiveCard = landingHtml.match(/<h3[^>]*>Version 5<\/h3>[\s\S]*?Start version 5/);
+    assert.ok(versionFiveCard, 'Version 5 card is displayed');
+    assert.match(versionFiveCard[0], />UR completed<\/span>/);
+    assert.match(versionFiveCard[0], />Completed<\/span>/);
+    assert.doesNotMatch(versionFiveCard[0], />UR round 2<\/span>|>In progress<\/span>/);
+    assert.match(versionFiveCard[0], /What you can do with this prototype/);
+    assert.match(versionFiveCard[0], /add-proceedings requests/);
+    assert.match(versionFiveCard[0], /Notes/);
+    assert.doesNotMatch(versionFiveCard[0], /L-YU5-UY3/);
+    const versionSixCard = landingHtml.match(/<h3[^>]*>Version 6<\/h3>[\s\S]*?Start version 6/);
+    assert.ok(versionSixCard, 'Version 6 card is displayed');
+    assert.match(versionSixCard[0], /prior authority review applications/);
+
+    for (const route of ['/open-applications', '/application/L-HMOR-MRS1', '/review-evidence/new-evidence',
+      '/expert-assessment/decision?reference=L-HMOR-MRS1', '/add-application/L-HMOR-MRS1',
+      '/open-applications?version6Access=true']) {
+      const protectedVersionSix = await request('/v6-v6' + route);
+      assert.equal(protectedVersionSix.status, 302);
+      assert.equal(protectedVersionSix.headers.get('location'), '/v6-v6/password');
+    }
+    const versionSixPasswordPage = await request('/v6-v6/password');
+    assert.equal(versionSixPasswordPage.status, 200);
+    assert.match(await versionSixPasswordPage.text(), /name="_version6Password" type="password"/);
+    const missingVersionSixPassword = await unlockVersionSix('');
+    assert.equal(missingVersionSixPassword.status, 400);
+    assert.match(await missingVersionSixPassword.text(), /Enter the Version 6 password/);
+    const incorrectVersionSixPassword = await unlockVersionSix('incorrect-version-six-password');
+    assert.equal(incorrectVersionSixPassword.status, 400);
+    assert.match(await incorrectVersionSixPassword.text(), /The password is not correct/);
+    assert.equal((await request('/v6-v6/open-applications')).status, 302);
+    assert.equal((await request('/v6-v5/open-applications')).status, 200);
+    const versionSixUnlocked = await unlockVersionSix();
+    assert.equal(versionSixUnlocked.headers.get('location'), '/v6-v6/open-applications');
+    const versionSixResponse = await request('/v6-v6/open-applications');
+    assert.equal(versionSixResponse.status, 200);
+    assert.equal(versionSixResponse.headers.get('cache-control'), 'no-store');
+    const versionSixOpenApplications = await versionSixResponse.text();
+    assert.match(versionSixOpenApplications, /<h1[^>]*>Open applications<\/h1>/);
+    const applicationRows = html => [...(html.match(/<tbody\b[\s\S]*?<\/tbody>/)?.[0] || '').matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].map(match => match[0]);
+    const startingRows = applicationRows(versionSixOpenApplications);
+    assert.ok(startingRows.length >= 25, 'Version 6 starts with at least 25 applications across the available types');
+    const refreshedRows = applicationRows(await (await request('/v6-v6/open-applications')).text());
+    assert.deepEqual(refreshedRows, startingRows, 'Expanding the sample does not regenerate applications on refresh');
+    const reviewRow = (html, reference = 'L-HMOR-MRS1') => html.match(new RegExp('<tr\\b[^>]*>(?:(?!</tr>)[\\s\\S])*' + reference + '[\\s\\S]*?</tr>'))?.[0];
+    const summaryValue = (html, label) => html.match(new RegExp('<dt[^>]*>\\s*' + label + '\\s*</dt>\\s*<dd[^>]*>([\\s\\S]*?)</dd>'))?.[1].replace(/\s+/g, ' ').trim();
+    assert.match(reviewRow(versionSixOpenApplications), /Prior authority<br><strong>Review<\/strong>/);
+    for (const label of ['Show filter', 'Delegated Functions', 'Matter type', 'Assign to your list', 'Initial application', 'Add proceedings', 'Prior authority']) {
+      assert.ok(versionSixOpenApplications.includes(label), `Version 6 retains ${label}`);
+    }
+    assert.match(versionSixOpenApplications, /href="\/v6-v6\/yourlist"/);
+    assert.match(versionSixOpenApplications, /fetch\('\/v6-v6\/add-application\//);
+    assert.doesNotMatch(versionSixOpenApplications, /\/v6-v5\//);
+    assert.match(versionSixOpenApplications, /M-MDDT-WBYS/);
+    const filteredReviews = await (await request('/v6-v6/open-applications?applicationType=prior-authority-review')).text();
+    assert.ok(reviewRow(filteredReviews));
+    const filteredReviewRows = filteredReviews.match(/<tbody\b[\s\S]*?<\/tbody>/)?.[0];
+    assert.equal((filteredReviewRows.match(/class="govuk-table__row"/g) || []).length, 4);
+    const additionalReviews = [
+      ['L-APAT-PAT1', 'Amira', 'Patel'],
+      ['L-JWIL-WLS1', 'James', 'Wilson'],
+      ['L-EBRO-BRW1', 'Ellie', 'Brown']
+    ];
+    for (const [reference, firstName, lastName] of additionalReviews) {
+      assert.match(reviewRow(filteredReviews, reference), /Prior authority<br><strong>Review<\/strong>/);
+      const details = await (await request('/v6-v6/application/' + reference)).text();
+      assert.ok(details.includes(firstName) && details.includes(lastName));
+      assert.match(details, /Refused 16 May 2026/);
+      const refreshedDetails = await (await request('/v6-v6/application/' + reference)).text();
+      assert.ok(summaryValue(refreshedDetails, 'Reason for review'));
+      assert.notEqual(summaryValue(refreshedDetails, 'Reason for review'), summaryValue(details, 'Reason for review'));
+      for (const document of ['new-evidence', 'instruction', 'court-order']) {
+        assert.ok(refreshedDetails.includes('/review-evidence/' + document + '?reference=' + reference));
+        const evidence = await request('/v6-v6/review-evidence/' + document + '?reference=' + reference);
+        assert.equal(evidence.status, 200);
+        assert.ok((await evidence.text()).includes('/application/' + reference + '#prior-authority'));
+      }
+    }
+    assert.equal((await request('/v6-v6/review-evidence/new-evidence?reference=not-a-review')).status, 404);
+    const newReviewReference = additionalReviews[0][0];
+    const newReviewDetails = await (await request('/v6-v6/application/' + newReviewReference)).text();
+    const newReviewAssignment = await request('/v6-v6/add-application/' + newReviewReference + '?isPriorAuthority=false&isRedetermination=false', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    });
+    assert.equal((await newReviewAssignment.json()).addedCount, 1);
+    const newReviewDecision = await (await request('/v6-v6/expert-assessment/decision?reference=' + newReviewReference)).text();
+    assert.equal(summaryValue(newReviewDecision, 'Reason for review'), summaryValue(newReviewDetails, 'Reason for review'));
+    assert.doesNotMatch(filteredReviews, /M-MDDT-WBYS/);
+    const typeInput = (html, type) => [...html.matchAll(/<input\b[^>]*>/g)]
+      .map(match => match[0]).find(input => input.includes(`value="${type}"`));
+    assert.match(typeInput(filteredReviews, 'prior-authority-review'), /checked/);
+    assert.doesNotMatch(typeInput(filteredReviews, 'prior'), /checked/);
+    for (const type of ['initial', 'prior', 'add-proceedings', 'increase-cost-limit', 'increase-scope-limitations']) {
+      const filtered = await (await request('/v6-v6/open-applications?applicationType=' + type)).text();
+      assert.equal(reviewRow(filtered), undefined, `Review is excluded from ${type}`);
+      assert.ok(applicationRows(filtered).length >= 2, `Version 6 includes multiple ${type} applications`);
+    }
+    const combinedTypes = await (await request('/v6-v6/open-applications?applicationType=initial&applicationType=prior-authority-review')).text();
+    assert.ok(reviewRow(combinedTypes));
+    const unassignedReview = await request('/v6-v6/application/L-HMOR-MRS1');
+    assert.equal(unassignedReview.status, 200);
+    const unassignedReviewHtml = await unassignedReview.text();
+    const assignForm = unassignedReviewHtml.match(/<form id="addToListForm"[\s\S]*?<\/form>/)?.[0];
+    assert.match(assignForm, /Assign to your list/);
+    assert.doesNotMatch(assignForm, /govuk-button--secondary/);
+    assert.doesNotMatch(unassignedReviewHtml, /Make a decision<span/);
+    const blockedReviewDecision = await request('/v6-v6/expert-assessment/decision?reference=L-HMOR-MRS1');
+    assert.equal(blockedReviewDecision.status, 302);
+    assert.match(blockedReviewDecision.headers.get('location'), /application\/L-HMOR-MRS1#prior-authority/);
+    const assignment = await request('/v6-v6/add-application/L-HMOR-MRS1?isPriorAuthority=false&isRedetermination=false', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    });
+    assert.equal(assignment.status, 200);
+    assert.equal((await assignment.json()).addedCount, 1);
+    const versionSixList = await (await request('/v6-v6/yourlist')).text();
+    assert.match(reviewRow(versionSixList), /Prior authority review/);
+    assert.match(versionSixList, /href="\/v6-v6\/application\/L-HMOR-MRS1"/);
+    assert.equal(reviewRow(await (await request('/v6-v6/open-applications')).text()), undefined);
+    assert.equal(reviewRow(await (await request('/v6-v5/yourlist')).text()), undefined);
+    assert.match(await (await request('/v6-v6/search?reference=L-HMOR-MRS1')).text(), /Prior authority review/);
+    const reviewDetails = await request('/v6-v6/application/L-HMOR-MRS1');
+    assert.equal(reviewDetails.status, 200);
+    const reviewHtml = await reviewDetails.text();
+    for (const label of ['Application details', 'People', 'Application history', 'Prior authority review', 'Reason for review', 'Decision being reviewed', 'Refused 16 May 2026', 'Request details', 'Expert details', 'Expert cost', 'New_evidence_report.pdf']) {
+      assert.ok(reviewHtml.includes(label), `Review details show ${label}`);
+    }
+    assert.match(reviewHtml, /expert-assessment\/decision\?reference=L-HMOR-MRS1/);
+    assert.match(reviewHtml.match(/<div id="prior-authority-status-tag-template"[\s\S]*?<\/div>/)?.[0], /In progress/);
+    const priorAuthorityPanel = reviewHtml.match(/id="prior-authority"[\s\S]*?id="application-history"/)?.[0];
+    assert.ok(priorAuthorityPanel.indexOf('Review details') < priorAuthorityPanel.indexOf('Request details'));
+    assert.match(priorAuthorityPanel, /govuk-tag--red">\s*Refused/);
+    for (const document of ['new-evidence', 'instruction', 'court-order']) {
+      const evidence = await request('/v6-v6/review-evidence/' + document);
+      assert.equal(evidence.status, 200);
+      assert.match(await evidence.text(), /Mock document for user research/);
+    }
+    const reviewDecision = await request('/v6-v6/expert-assessment/decision?reference=L-HMOR-MRS1');
+    assert.equal(reviewDecision.status, 200);
+    const reviewDecisionHtml = await reviewDecision.text();
+    assert.match(reviewDecisionHtml, /action="\/v6-v6\/expert-assessment\/decision-handler"/);
+    for (const label of ['Application reference', 'L-HMOR-MRS1', 'Prior authority review details', 'What is your overall decision?', 'Hours requested: 68', 'Hourly rate: £100.80', 'Amount claimed for this prior authority: £2284.80']) {
+      assert.ok(reviewDecisionHtml.includes(label), `Review decision shows ${label}`);
+    }
+    assert.equal(summaryValue(reviewDecisionHtml, 'Status'), undefined);
+    for (const label of ['Reason for review', 'Decision being reviewed']) {
+      assert.ok(summaryValue(reviewDecisionHtml, label));
+      assert.equal(summaryValue(reviewDecisionHtml, label), summaryValue(reviewHtml, label), `Decision page repeats ${label} from application details`);
+    }
+    assert.ok(reviewDecisionHtml.indexOf('Prior authority review details') < reviewDecisionHtml.indexOf('What is your overall decision?'));
+    const postReview = (path, body) => request('/v6-v6/expert-assessment/' + path, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(body)
+    });
+    const missingReviewDecision = await postReview('decision-handler', {});
+    assert.equal(missingReviewDecision.headers.get('location'), '/v6-v6/expert-assessment/decision');
+    const reviewDecisionErrorHtml = await (await request(missingReviewDecision.headers.get('location'))).text();
+    assert.match(reviewDecisionErrorHtml, /Select grant or refuse to continue/);
+    assert.equal(summaryValue(reviewDecisionErrorHtml, 'Decision being reviewed'), summaryValue(reviewDecisionHtml, 'Decision being reviewed'));
+    const bypassReviewSubmission = await postReview('submit-assessment', {});
+    assert.equal(bypassReviewSubmission.headers.get('location'), '/v6-v6/expert-assessment/decision');
+    const missingReviewExplanation = await postReview('decision-handler', { 'expert-decision': 'Grant', 'review-decision-explanation': '   ' });
+    assert.equal(missingReviewExplanation.headers.get('location'), '/v6-v6/expert-assessment/decision');
+    const explanationErrorHtml = await (await request(missingReviewExplanation.headers.get('location'))).text();
+    assert.match(explanationErrorHtml, /href="#review-decision-explanation">Explain your decision<\/a>/);
+    assert.match(explanationErrorHtml, /<span class="govuk-visually-hidden">Error:<\/span> Explain your decision/);
+    assert.match(explanationErrorHtml, /href="#review-decision-explanation"/);
+    const refusalDraft = await postReview('decision-handler', {
+      'expert-decision': 'Refuse', 'review-decision-explanation': 'The additional evidence does not justify the requested hours.'
+    });
+    assert.equal(refusalDraft.headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
+    const refusalCheckHtml = await (await request(refusalDraft.headers.get('location'))).text();
+    assert.equal(summaryValue(refusalCheckHtml, 'Decision'), 'Refuse');
+    assert.match(refusalCheckHtml, /The additional evidence does not justify the requested hours/);
+    const editReviewHtml = await (await request('/v6-v6/expert-assessment/decision?reference=L-HMOR-MRS1')).text();
+    assert.match(editReviewHtml, /value="Refuse" checked/);
+    assert.match(editReviewHtml, /The additional evidence does not justify the requested hours/);
+    const acceptedReview = await postReview('decision-handler', {
+      'expert-decision': 'Grant', 'review-decision-explanation': 'The additional evidence justifies the requested expert report.'
+    });
+    assert.equal(acceptedReview.headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
+    assert.equal((await request('/v6-v6/expert-assessment/amount')).status, 302);
+    const reviewCheckAnswers = await request('/v6-v6/expert-assessment/check-your-answers');
+    assert.equal(reviewCheckAnswers.status, 200);
+    const reviewCheckHtml = await reviewCheckAnswers.text();
+    assert.equal(summaryValue(reviewCheckHtml, 'Decision'), 'Grant');
+    assert.equal(summaryValue(reviewCheckHtml, 'Decision reason'), 'The additional evidence justifies the requested expert report.');
+    assert.equal(summaryValue(reviewCheckHtml, 'Decision being reviewed'), summaryValue(reviewDecisionHtml, 'Decision being reviewed'));
+    assert.match(reviewCheckHtml, /Change/);
+    assert.match(reviewCheckHtml, /Submit decision/);
+    const reviewSubmitted = await postReview('submit-assessment', {});
+    assert.equal(reviewSubmitted.status, 302);
+    assert.equal(reviewSubmitted.headers.get('location'), '/v6-v6/expert-assessment/confirmation');
+    const reviewConfirmation = await request(reviewSubmitted.headers.get('location'));
+    assert.equal(reviewConfirmation.status, 200);
+    const reviewConfirmationHtml = await reviewConfirmation.text();
+    assert.match(reviewConfirmationHtml, /Assessment complete/);
+    assert.match(reviewConfirmationHtml, /View your list/);
+    assert.match(reviewConfirmationHtml, /href="\/v6-v6\/application\/L-HMOR-MRS1#application-history">Add internal note/);
+    const completedReviewHtml = await (await request('/v6-v6/application/L-HMOR-MRS1')).text();
+    assert.match(completedReviewHtml.match(/<div id="prior-authority-status-tag-template"[\s\S]*?<\/div>/)?.[0], /Granted/);
+    assert.match(completedReviewHtml, /The additional evidence justifies the requested expert report/);
+    assert.match(completedReviewHtml.match(/id="prior-authority"[\s\S]*?id="application-history"/)?.[0], /govuk-tag--red">\s*Refused/);
+    assert.equal(reviewRow(await (await request('/v6-v6/yourlist')).text()), undefined);
+    assert.equal(reviewRow(await (await request('/v6-v6/open-applications')).text()), undefined);
+    assert.match(await (await request('/v6-v6/search?reference=L-HMOR-MRS1')).text(), /Prior authority review[\s\S]*?Granted/);
+    assert.equal(reviewRow(await (await request('/v6-v5/open-applications')).text()), undefined);
+
+    const refilledReviews = await (await request('/v6-v6/open-applications?applicationType=prior-authority-review')).text();
+    const refilledRows = applicationRows(refilledReviews);
+    assert.equal(refilledRows.length, 3, 'Three unassigned reviews remain available after assignment and completion');
+    const fixedReferences = ['L-HMOR-MRS1', ...additionalReviews.map(([reference]) => reference)];
+    const replacementRow = refilledRows.find(row => fixedReferences.every(reference => !row.includes(reference)));
+    assert.ok(replacementRow, 'A replacement review has a new reference');
+    const replacementReference = replacementRow.match(/href="\/v6-v6\/application\/([^"?]+)"/)?.[1];
+    assert.ok(replacementReference);
+    const replacementDetails = await (await request('/v6-v6/application/' + replacementReference)).text();
+    assert.match(replacementDetails, /Refused 16 May 2026/);
+    const replacementEvidence = await request('/v6-v6/review-evidence/new-evidence?reference=' + replacementReference);
+    assert.equal(replacementEvidence.status, 200);
+    assert.ok((await replacementEvidence.text()).includes('/application/' + replacementReference + '#prior-authority'));
+    const replacementAssignment = await request('/v6-v6/add-application/' + replacementReference + '?isPriorAuthority=false&isRedetermination=false', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    });
+    assert.equal((await replacementAssignment.json()).addedCount, 1);
+    const replacementDecision = await (await request('/v6-v6/expert-assessment/decision?reference=' + replacementReference)).text();
+    assert.equal(summaryValue(replacementDecision, 'Reason for review'), summaryValue(replacementDetails, 'Reason for review'));
+    await postReview('decision-handler', {
+      'expert-decision': 'Refuse', 'review-decision-explanation': 'The replacement review does not justify the requested hours.'
+    });
+    const replacementCheck = await (await request('/v6-v6/expert-assessment/check-your-answers')).text();
+    assert.equal(summaryValue(replacementCheck, 'Reason for review'), summaryValue(replacementDetails, 'Reason for review'));
+    const replacementSubmitted = await postReview('submit-assessment', {});
+    assert.equal(replacementSubmitted.headers.get('location'), '/v6-v6/expert-assessment/confirmation');
+    const nextReviews = await (await request('/v6-v6/open-applications?applicationType=prior-authority-review')).text();
+    assert.equal(applicationRows(nextReviews).length, 3);
+    assert.equal(reviewRow(nextReviews, replacementReference), undefined);
+    assert.match(await (await request('/v6-v6/application/' + replacementReference)).text(), /The replacement review does not justify the requested hours/);
+    assert.match(await (await request('/v6-v6/search?reference=L-HMOR-MRS1')).text(), /Prior authority review[\s\S]*?Granted/);
+
+    const grantedReviewCookies = new Map(cookies);
+    cookies.clear();
+    await signIn('local-test-password');
+    assert.equal((await request('/v6-v6/open-applications')).status, 302);
+    await unlockVersionSix();
+    await request('/v6-v6/open-applications');
+    await request('/v6-v6/add-application/L-HMOR-MRS1?isPriorAuthority=false&isRedetermination=false', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    });
+    await request('/v6-v6/expert-assessment/decision?reference=L-HMOR-MRS1');
+    const refusedReview = await postReview('decision-handler', {
+      'expert-decision': 'Refuse', 'review-decision-explanation': 'The new evidence does not justify the requested preparation time.'
+    });
+    assert.equal(refusedReview.headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
+    await postReview('submit-assessment', {});
+    const refusedReviewHtml = await (await request('/v6-v6/application/L-HMOR-MRS1')).text();
+    assert.match(refusedReviewHtml, /The new evidence does not justify the requested preparation time/);
+    assert.match(refusedReviewHtml, /Prior authority review refused/);
+    assert.match(refusedReviewHtml.match(/<div id="prior-authority-status-tag-template"[\s\S]*?<\/div>/)?.[0], /Refused/);
+    const savedNote = await request('/v6-v6/application/L-HMOR-MRS1/add-note', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ historyNote: 'Internal review follow-up note.' })
+    });
+    assert.match(savedNote.headers.get('location'), /#application-history$/);
+    assert.match(await (await request(savedNote.headers.get('location'))).text(), /Internal review follow-up note/);
+    const versionSixSignOut = await request('/v6-v6/sign-out');
+    assert.equal(versionSixSignOut.headers.get('location'), '/manage-prototype/password?returnURL=%2F');
+    await signIn('local-test-password');
+    assert.equal((await request('/v6-v6/open-applications')).headers.get('location'), '/v6-v6/password');
+    await unlockVersionSix();
+    const retainedReview = await (await request('/v6-v6/application/L-HMOR-MRS1')).text();
+    assert.match(retainedReview, /The new evidence does not justify the requested preparation time/);
+    assert.match(retainedReview, /Internal review follow-up note/);
+    cookies.clear();
+    for (const [name, value] of grantedReviewCookies) cookies.set(name, value);
 
     for (const asset of ['kit.js', 'auto-store-data.js']) {
       const response = await request(`/extension-assets/govuk-prototype-kit/lib/assets/javascripts/${asset}`);
@@ -146,6 +429,98 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     const louiseDocument = await request('/public/downloads/ProceedingEvidence.pdf');
     assert.match(louiseDocument.headers.get('content-type'), /application\/pdf/);
     assert.equal(Buffer.from(await louiseDocument.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+
+    const stakeholderOpen = '/v6/open-applications?consolidated=true';
+    const stakeholderCase = '/v6/proceedings/application/M-MDDT-WBYS';
+    const stakeholderDecision = `${stakeholderCase}/redeterminations`;
+    const stakeholderHtml = await (await request(stakeholderOpen)).text();
+    assert.match(stakeholderHtml, /M-MDDT-WBYS/);
+    assert.match(stakeholderHtml, /Add proceedings/);
+    assert.match(stakeholderHtml, /<strong>Add proceedings<\/strong>/);
+    assert.match(stakeholderHtml, /data-is-redetermination="true"/);
+    const filteredProceedings = await (await request(`${stakeholderOpen}&applicationType=proceedings`)).text();
+    assert.match(filteredProceedings, /M-MDDT-WBYS/);
+    assert.doesNotMatch(filteredProceedings, /data-is-prior-authority="true"/);
+    await checkEvidenceLinks(`${stakeholderCase}?isRedetermination=true`, [
+      '/v6/proceedings/testing-scenario/statement',
+      '/v6/proceedings/testing-scenario/merits',
+      '/v6/proceedings/testing-scenario/certificate'
+    ]);
+    assert.match((await request(`${stakeholderDecision}/decision`)).headers.get('location'), /isRedetermination=true/);
+    const assignedStakeholder = await request('/v6/proceedings/add-application/M-MDDT-WBYS?isRedetermination=true', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    });
+    assert.equal(assignedStakeholder.status, 200);
+    assert.equal((await assignedStakeholder.json()).success, true);
+    assert.doesNotMatch(await (await request(stakeholderOpen)).text(), /M-MDDT-WBYS/);
+    const stakeholderList = await (await request('/v6/yourlist')).text();
+    assert.match(stakeholderList, /\/v6\/proceedings\/application\/M-MDDT-WBYS/);
+    assert.match(stakeholderList, /<strong>Add proceedings<\/strong>/);
+    assert.match(await (await request('/v6-v5/open-applications')).text(), /M-MDDT-WBYS/);
+    const assignedDetails = await (await request(`${stakeholderCase}?isRedetermination=true`)).text();
+    assert.match(assignedDetails, /\/v6\/proceedings\/application\/M-MDDT-WBYS\/redeterminations\/decision/);
+    const stakeholderDecisionPage = await request(`${stakeholderDecision}/decision`);
+    assert.equal(stakeholderDecisionPage.status, 200);
+    const decisionHtml = await stakeholderDecisionPage.text();
+    assert.match(decisionHtml, /Emergency protection order - extend/);
+    assert.match(decisionHtml, /action="\/v6\/proceedings\/application\/M-MDDT-WBYS\/redeterminations\/decision"/);
+    assert.match(decisionHtml, /href="\/v6\/yourlist"/);
+    const invalidStakeholder = await request(`${stakeholderDecision}/decision`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ 'decision-0': 'grant', 'certificate-grant-date-type-0': 'another-date',
+        'certificate-grant-date-0-day': '31', 'certificate-grant-date-0-month': '2', 'certificate-grant-date-0-year': '2026',
+        'decision-1': 'refuse', 'explanation-1': '' })
+    });
+    assert.equal(invalidStakeholder.headers.get('location'), `${stakeholderDecision}/decision`);
+    const stakeholderErrors = await (await request(`${stakeholderDecision}/decision`)).text();
+    assert.match(stakeholderErrors, /Enter a real date/);
+    assert.match(stakeholderErrors, /Explain your decision/);
+    const validStakeholder = await request(`${stakeholderDecision}/decision`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ 'decision-0': 'grant', 'certificate-grant-date-type-0': 'current-date',
+        'decision-1': 'refuse', 'explanation-1': 'The evidence does not support this request.' })
+    });
+    assert.equal(validStakeholder.headers.get('location'), `${stakeholderDecision}/check-answers`);
+    assert.equal((await request(`${stakeholderDecision}/check-answers`)).status, 200);
+    assert.equal((await request(`${stakeholderDecision}/check-answers`, { method: 'POST' })).headers.get('location'), `${stakeholderDecision}/confirmation`);
+    assert.match(await (await request(`${stakeholderDecision}/confirmation`)).text(), /Assessment complete/);
+    assert.doesNotMatch(await (await request('/v6/yourlist')).text(), /M-MDDT-WBYS/);
+    const completedStakeholder = await (await request(`${stakeholderCase}?isRedetermination=true`)).text();
+    assert.match(completedStakeholder, /Granted/);
+    assert.match(completedStakeholder, /Refused/);
+    const note = await request(`${stakeholderCase}/add-note`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ historyNote: 'Stakeholder assessment note' })
+    });
+    assert.match(note.headers.get('location'), /isRedetermination=true#application-history/);
+    assert.match(await (await request(`${stakeholderCase}?isRedetermination=true`)).text(), /Stakeholder assessment note/);
+    assert.doesNotMatch(await (await request('/v6-v5/application/M-MDDT-WBYS?isRedetermination=true')).text(), /Stakeholder assessment note/);
+    assert.match(await (await request('/v6-v5/open-applications')).text(), /M-MDDT-WBYS/);
+    const stakeholderSearch = await (await request('/v6/search?reference=M-MDDT-WBYS')).text();
+    assert.match(stakeholderSearch, /\/v6\/proceedings\/application\/M-MDDT-WBYS/);
+    assert.match(stakeholderSearch, />Completed<\/strong>/);
+
+    const stakeholderChange = '/v6/proceedings/application/L-VXQO-YZBU/redeterminations';
+    assert.equal((await request('/v6/proceedings/add-application/L-VXQO-YZBU?isRedetermination=true', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    })).status, 200);
+    assert.equal((await request(`${stakeholderChange}/proceeding/0/start-edit`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ 'decision-0': 'grant', 'certificate-grant-date-type-0': 'current-date' })
+    })).headers.get('location'), `${stakeholderChange}/proceeding/0/edit`);
+    const stakeholderEdit = await request(`${stakeholderChange}/proceeding/0/edit`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ proceedingName: 'Child assessment order', clientRole: 'Applicant', changeExplanation: 'Correcting the proceeding' })
+    });
+    assert.equal(stakeholderEdit.headers.get('location'), `${stakeholderChange}/decision`);
+    assert.match(await (await request(`${stakeholderChange}/decision`)).text(), /Child assessment order/);
+    assert.equal((await request(`${stakeholderChange}/decision`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ 'decision-0': 'grant', 'certificate-grant-date-type-0': 'current-date' })
+    })).headers.get('location'), `${stakeholderChange}/check-answers`);
+    assert.match(await (await request(`${stakeholderChange}/check-answers`)).text(), /Child assessment order/);
+    assert.equal((await request(`${stakeholderChange}/check-answers`, { method: 'POST' })).headers.get('location'), `${stakeholderChange}/confirmation`);
+    assert.match(await (await request('/v6-v5/open-applications')).text(), /L-VXQO-YZBU/);
 
     for (const suffix of ['', '?isRedetermination=true&redeterminationIndex=0', '?isRedetermination=true&redeterminationIndex=1']) {
       const html = await (await request(`/v6-v5/application/L-YU5-UY3${suffix}`)).text();
@@ -263,17 +638,25 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     for (const script of ['v6-assignment-queue.js', 'v6-open-assignments.js']) {
       assert.equal((await request(`/public/javascripts/${script}`)).status, 200);
     }
-    const openReferences = [...openHtml.matchAll(/data-ref="([^"]+)" data-is-prior-authority="false"/g)]
+    const openReferences = [...openHtml.matchAll(/data-ref="([^"]+)" data-is-prior-authority="false" data-is-redetermination="false"/g)]
       .map(match => match[1]).filter(ref => ref !== 'V-KL6-429').slice(0, 2);
     assert.equal(openReferences.length, 2);
-    const assignmentQueue = createAssignmentQueue(reference =>
-      request(`/v6/add-application/${reference}?isPriorAuthority=false`, {
+    const assignmentQueue = createAssignmentQueue(({ reference, proceedings }) =>
+      request(proceedings
+        ? `/v6/proceedings/add-application/${reference}?isRedetermination=true`
+        : `/v6/add-application/${reference}?isPriorAuthority=false`, {
         headers: { 'X-Requested-With': 'XMLHttpRequest' }
       })
     );
-    const assignmentResponses = await Promise.all(openReferences.map(reference => assignmentQueue.enqueue(reference)));
+    const assignmentResponses = await Promise.all([
+      assignmentQueue.enqueue({ reference: openReferences[0] }),
+      assignmentQueue.enqueue({ reference: 'Y-HCMT-YBYZ', proceedings: true }),
+      assignmentQueue.enqueue({ reference: openReferences[1] })
+    ]);
     await assignmentQueue.whenIdle();
     for (const response of assignmentResponses) assert.equal(response.status, 200);
+    const mixedList = await (await request('/v6/yourlist')).text();
+    for (const reference of [...openReferences, 'Y-HCMT-YBYZ']) assert.ok(mixedList.includes(reference));
 
     const assigned = await request('/v6/assigned-to-others/assign', {
       method: 'POST',
@@ -461,7 +844,7 @@ test('local sign-out accepts the configured development password', async () => {
   `], {
     cwd: path.join(__dirname, '../..'),
     env: { ...process.env, NODE_ENV: 'development', USE_HTTPS: 'false',
-      PASSWORD: 'development-test-password', PASSWORD_KEYS: '' },
+      PASSWORD: 'development-test-password', PASSWORD_KEYS: '', VERSION_6_PASSWORD: '' },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let output = '';
@@ -493,6 +876,9 @@ test('local sign-out accepts the configured development password', async () => {
     });
     assert.equal(signIn.headers.get('location'), '/');
     assert.equal((await fetch(base)).status, 200);
+    const unavailableVersionSix = await fetch(`${base}/v6-v6/open-applications`, { redirect: 'manual' });
+    assert.equal(unavailableVersionSix.status, 503);
+    assert.match(await unavailableVersionSix.text(), /Version 6 access is not configured/);
   } finally {
     if (server.exitCode === null && server.signalCode === null) {
       server.kill();

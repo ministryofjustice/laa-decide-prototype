@@ -33,7 +33,7 @@
         text: "joann.barton@law.com"
       },
       {
-        href: '/v6-v5/sign-out',
+        href: navigationBase ~ '/sign-out',
         text: "Sign out"
       }
     ]
@@ -48,15 +48,15 @@
       },
       {
         text: 'Open applications',
-        href: '/v6-v5/open-applications'
+        href: navigationBase ~ '/open-applications'
       },
       {
         text: 'Your list',
-        href: '/v6-v5/yourlist'
+        href: navigationBase ~ '/yourlist'
       },
       {
         text: 'Search',
-        href: '/v6-v5/search'
+        href: navigationBase ~ '/search'
       }
     ]
   }) }}
@@ -108,7 +108,7 @@
           </div>
           <div class="govuk-notification-banner__content">
             <p class="govuk-body"><strong>You are viewing this application as it was at:</strong> {{ versionedTitle }}</p>
-            <p class="govuk-body"><a href="/v6-v5/application/{{ reference }}" class="govuk-link">View current version</a></p>
+            <p class="govuk-body"><a href="{{ journeyBase }}/application/{{ reference }}" class="govuk-link">View current version</a></p>
           </div>
         </div>
       {% endif %}
@@ -142,7 +142,17 @@
       </div>
 
       <div id="prior-authority-status-tag-template" hidden>
-        {% if priorAuthorityApplication and priorAuthorityApplication.status === "Granted" %}
+        {% if priorAuthorityReview %}
+          {% if priorAuthorityReview.status == 'Granted' %}
+            {{ govukTag({ text: "Granted", classes: "govuk-tag--green" }) }}
+          {% elif priorAuthorityReview.status == 'Refused' %}
+            {{ govukTag({ text: "Refused", classes: "govuk-tag--red" }) }}
+          {% elif isAssigned %}
+            {{ govukTag({ text: "In progress", classes: "govuk-tag--light-blue" }) }}
+          {% else %}
+            {{ govukTag({ text: "Submitted", classes: "govuk-tag--pink" }) }}
+          {% endif %}
+        {% elif priorAuthorityApplication and priorAuthorityApplication.status === "Granted" %}
           {{ govukTag({ text: "Granted", classes: "govuk-tag--green" }) }}
         {% elif priorAuthorityApplication and priorAuthorityApplication.status === "Refused" %}
           {{ govukTag({ text: "Refused", classes: "govuk-tag--red" }) }}
@@ -159,10 +169,10 @@
       <h1 class="govuk-heading-xl govuk-!-margin-bottom-4">{{ application.ref or application.reference }}</h1>
 
       <p class="govuk-body govuk-!-margin-bottom-1">
-        <strong>Assigned to:</strong> Caseworker name
+        <strong>Assigned to:</strong> {{ (priorAuthorityReview.caseworker or 'Unassigned') if priorAuthorityReview else 'Caseworker name' }}
       </p>
       <p class="govuk-body govuk-!-margin-bottom-6">
-        <strong>Date received:</strong> {% if reference == 'L-YU5-UY3' %}{{ '23 November 2026' if viewingRedetermination else '1 July 2026' }}{% else %}{{ ('14 July 2026' if viewingRedetermination else '1 July 2026') if reference == 'M-MDDT-WBYS' else '19 May 2023' }}{% endif %}
+        <strong>Date received:</strong> {% if priorAuthorityReview %}{{ priorAuthorityReview.submitted }}{% elif reference == 'L-YU5-UY3' %}{{ '23 November 2026' if viewingRedetermination else '1 July 2026' }}{% else %}{{ ('14 July 2026' if viewingRedetermination else '1 July 2026') if reference == 'M-MDDT-WBYS' else '19 May 2023' }}{% endif %}
       </p>
 
       {% if pendingRedeterminationCount > 0 %}
@@ -187,10 +197,15 @@
       {% endif %}
 
       {% set hasDecision = application.decisionType or application.status === "Granted" or application.status === "Refused" %}
+      {% if priorAuthorityReview %}
+        {% set hasDecision = priorAuthorityReview.decisionType %}
+      {% endif %}
 
       {% if sessionData['decision-reference'] !== reference %}
         {% if isAssigned %}
-          <a href="/v6-v5/reassign?reference={{ reference }}&isPriorAuthority={{ application.isPriorAuthority and 'true' or 'false' }}" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-8" data-module="govuk-button" style="background-color: #00703c; color: white;">Reassign</a>
+          {% if isStandalonePrototype %}
+            <a href="{{ journeyBase }}/reassign?reference={{ reference }}&isPriorAuthority={{ application.isPriorAuthority and 'true' or 'false' }}" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-8" data-module="govuk-button" style="background-color: #00703c; color: white;">Reassign</a>
+          {% endif %}
         {% elif not hasDecision or (viewingRedetermination and pendingRedeterminationCount > 0) %}
           <form id="addToListForm" style="display: inline;">
             <input type="hidden" name="reference" value="{{ reference }}">
@@ -199,7 +214,7 @@
             <input type="hidden" name="redeterminationIndex" value="{{ redeterminationAssignmentIndex }}">
             {{ govukButton({
               text: "Assign to your list",
-              classes: "govuk-button--secondary govuk-!-margin-bottom-8",
+              classes: "govuk-!-margin-bottom-8" if priorAuthorityReview else "govuk-button--secondary govuk-!-margin-bottom-8",
               style: "background-color: #00703c; color: white;"
             }) }}
           </form>
@@ -213,19 +228,27 @@
               const redeterminationIndex = this.querySelector('input[name="redeterminationIndex"]').value;
 
               // Add application to list via fetch
-              fetch('/v6-v5/add-application/' + reference + '?isPriorAuthority=' + isPriorAuthority + (isRedetermination ? '&isRedetermination=true&redeterminationIndex=' + encodeURIComponent(redeterminationIndex) : ''), {
+              fetch('{{ journeyBase }}/add-application/' + reference + '?isPriorAuthority=' + isPriorAuthority + (isRedetermination ? '&isRedetermination=true&redeterminationIndex=' + encodeURIComponent(redeterminationIndex) : ''), {
                 method: 'GET',
                 headers: {
                   'X-Requested-With': 'XMLHttpRequest'
                 }
               })
-                .then(response => response.json())
+                .then(response => {
+                  if (!response.ok) throw new Error('Assignment failed with status ' + response.status);
+                  return response.json();
+                })
                 .then(data => {
+                  if (!data.success) throw new Error('Assignment was not confirmed');
+                  {% if not isStandalonePrototype or priorAuthorityReview %}
+                    window.location.reload();
+                    return;
+                  {% endif %}
                   // Show toast notification using GOV.UK toast component
                   const toastContainer = document.getElementById('toast-notification');
                   const addedCount = data && Number.isFinite(Number(data.addedCount)) ? Number(data.addedCount) : 1;
                   const linkedAddedCount = data && Number.isFinite(Number(data.linkedAddedCount)) ? Number(data.linkedAddedCount) : Math.max(0, addedCount - 1);
-                  const referenceHref = '/v6-v5/application/' + reference + (isRedetermination ? '?isRedetermination=true&redeterminationIndex=' + encodeURIComponent(redeterminationIndex) : isPriorAuthority === 'true' ? '?isPriorAuthority=true#prior-authority' : '');
+                  const referenceHref = '{{ journeyBase }}/application/' + reference + (isRedetermination ? '?isRedetermination=true&redeterminationIndex=' + encodeURIComponent(redeterminationIndex) : isPriorAuthority === 'true' ? '?isPriorAuthority=true#prior-authority' : '');
                   const referenceLink = '<a class="govuk-link" href="' + referenceHref + '">' + reference + '</a>';
                   const linkedLabel = linkedAddedCount === 1 ? 'linked case' : 'linked cases';
                   let toastMessage = linkedAddedCount > 0
@@ -250,10 +273,14 @@
                   // Stay on this page and switch CTA to Reassign once added.
                   const form = document.getElementById('addToListForm');
                   if (form) {
-                    form.outerHTML = '<a href="/v6-v5/reassign?reference=' + encodeURIComponent(reference) + '&isPriorAuthority=' + encodeURIComponent(isPriorAuthority) + '" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-8" data-module="govuk-button" style="background-color: #00703c; color: white;">Reassign</a>';
+                    form.outerHTML = '<a href="{{ journeyBase }}/reassign?reference=' + encodeURIComponent(reference) + '&isPriorAuthority=' + encodeURIComponent(isPriorAuthority) + '" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-8" data-module="govuk-button" style="background-color: #00703c; color: white;">Reassign</a>';
                   }
                 })
-              .catch(error => console.error('Error:', error));
+              .catch(error => {
+                console.error('Unable to assign application:', error);
+                const toastContainer = document.getElementById('toast-notification');
+                toastContainer.innerHTML = '<div class="govuk-notification-banner" role="alert"><div class="govuk-notification-banner__header"><h2 class="govuk-notification-banner__title">There is a problem</h2></div><div class="govuk-notification-banner__content"><p class="govuk-notification-banner__heading">Could not assign this application to your list. Try again.</p></div></div>';
+              });
           });
         </script>
         {% endif %}
@@ -456,7 +483,7 @@
           <div class="govuk-!-margin-top-8 govuk-!-margin-bottom-6" style="display: flex; justify-content: space-between; align-items: baseline; gap: 20px; flex-wrap: wrap;">
             <h2 class="govuk-heading-m govuk-!-margin-bottom-0">Add proceedings</h2>
             {% if isAssigned and pendingRedeterminationCount > 0 %}
-              <a href="/v6-v5/application/{{ reference }}/redeterminations/decision" class="govuk-link govuk-!-font-weight-bold">Make a decision</a>
+              <a href="{{ journeyBase }}/application/{{ reference }}/redeterminations/decision" class="govuk-link govuk-!-font-weight-bold">Make a decision</a>
             {% endif %}
           </div>
         {% else %}
@@ -470,9 +497,9 @@
                 <h3 class="govuk-summary-card__title govuk-heading-s govuk-!-margin-bottom-0">{{ redetermination.redeterminationProceeding or 'Child assessment order' }}</h3>
                 {% if redetermination.status == 'In progress' and not groupedRedeterminationFlow %}
                   <div style="display: flex; gap: 6px; align-items: center;">
-                    <a href="/v6-v5/application/{{ reference }}/redetermination/{{ redetermination.index }}/decision" class="govuk-link">Grant</a>
+                    <a href="{{ journeyBase }}/application/{{ reference }}/redetermination/{{ redetermination.index }}/decision" class="govuk-link">Grant</a>
                     <span>|</span>
-                    <a href="/v6-v5/application/{{ reference }}/redetermination/{{ redetermination.index }}/refuse" class="govuk-link">Refuse</a>
+                    <a href="{{ journeyBase }}/application/{{ reference }}/redetermination/{{ redetermination.index }}/refuse" class="govuk-link">Refuse</a>
                   </div>
                 {% endif %}
               </div>
@@ -633,7 +660,7 @@
                     <td class="govuk-table__cell"><a class="govuk-link" href="/public/downloads/ProceedingEvidence.pdf" target="_blank" rel="noopener noreferrer">ProceedingEvidence.pdf (opens in a new tab)</a><br>23 November 2026</td>
                     {% else %}
                     <td class="govuk-table__cell">Statement of case</td>
-                    <td class="govuk-table__cell"><a class="govuk-link" href="{{ '/v6-v5/testing-scenario/statement' if reference == 'M-MDDT-WBYS' else '/public/downloads/statement-of-case.pdf' }}" target="_blank" rel="noopener noreferrer">{{ 'Updated statement of case (mock document)' if reference == 'M-MDDT-WBYS' else 'statement-of-case.pdf' }} (opens in a new tab)</a><br>14 July 2026</td>
+                    <td class="govuk-table__cell"><a class="govuk-link" href="{{ journeyBase ~ '/testing-scenario/statement' if reference == 'M-MDDT-WBYS' else '/public/downloads/statement-of-case.pdf' }}" target="_blank" rel="noopener noreferrer">{{ 'Updated statement of case (mock document)' if reference == 'M-MDDT-WBYS' else 'statement-of-case.pdf' }} (opens in a new tab)</a><br>14 July 2026</td>
                     {% endif %}
                   </tr>
                 </tbody>
@@ -649,7 +676,7 @@
         <div class="govuk-!-margin-bottom-6" style="border: 1px solid #b1b4b6;">
           <div style="background-color: #f3f2f1; padding: 15px; border-bottom: 1px solid #b1b4b6; display: flex; justify-content: space-between; align-items: center;">
             <h2 class="govuk-heading-s govuk-!-margin-bottom-0">Cases linked to this application</h2>
-            <a href="/v6-v5/manage-linked-cases/{{ reference }}" class="govuk-link govuk-heading-s govuk-!-margin-bottom-0">Manage cases</a>
+            <a href="{{ journeyBase }}/manage-linked-cases/{{ reference }}" class="govuk-link govuk-heading-s govuk-!-margin-bottom-0">Manage cases</a>
           </div>
           <div style="padding: 15px;">
             {% if hasLinkedCases %}
@@ -716,14 +743,14 @@
                 <tr class="govuk-table__row">
                   <td class="govuk-table__cell">Merits report</td>
                   <td class="govuk-table__cell">
-                    <a href="{{ '/v6-v5/testing-scenario/merits' if reference == 'M-MDDT-WBYS' else '/public/downloads/merits-report.pdf' }}" class="govuk-link" target="_blank" rel="noopener noreferrer">{{ 'Initial merits report (mock document)' if reference == 'M-MDDT-WBYS' else 'merits_report.pdf' }} (opens in a new tab)</a><br>
+                    <a href="{{ journeyBase ~ '/testing-scenario/merits' if reference == 'M-MDDT-WBYS' else '/public/downloads/merits-report.pdf' }}" class="govuk-link" target="_blank" rel="noopener noreferrer">{{ 'Initial merits report (mock document)' if reference == 'M-MDDT-WBYS' else 'merits_report.pdf' }} (opens in a new tab)</a><br>
                     {{ '1 July 2026' if reference == 'M-MDDT-WBYS' else '14 July 2024' }}
                   </td>
                 </tr>
                 {% if reference == 'M-MDDT-WBYS' %}
                   <tr class="govuk-table__row">
                     <td class="govuk-table__cell">Initial certificate</td>
-                    <td class="govuk-table__cell"><a href="/v6-v5/testing-scenario/certificate" class="govuk-link" target="_blank" rel="noopener noreferrer">Initial certificate (mock document) (opens in a new tab)</a><br>3 July 2026</td>
+                    <td class="govuk-table__cell"><a href="{{ journeyBase }}/testing-scenario/certificate" class="govuk-link" target="_blank" rel="noopener noreferrer">Initial certificate (mock document) (opens in a new tab)</a><br>3 July 2026</td>
                   </tr>
                 {% endif %}
                 <tr class="govuk-table__row">
@@ -743,7 +770,7 @@
           <div class="govuk-!-margin-top-8">
             {{ govukButton({
               text: "Make assessment",
-              href: "/v6-v5/decision-start?ref=" ~ reference,
+              href: journeyBase ~ "/decision-start?ref=" ~ reference,
               style: "background-color: #00703c; color: white;"
             }) }}
           </div>
@@ -754,15 +781,15 @@
         {{ govukSummaryList({
           card: { title: { text: "Client" } },
           rows: [
-            { key: { text: "First name" }, value: { text: application.firstName }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/first-name", text: "Change" }] } },
-            { key: { text: "Last name" }, value: { text: application.lastName }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/last-name", text: "Change" }] } },
-            { key: { text: "Last name at birth" }, value: { text: application.lastName }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/last-name-birth", text: "Change" }] } },
-            { key: { text: "Date of birth" }, value: { text: application.dob }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/date-of-birth", text: "Change" }] } },
-            { key: { text: "National Insurance number" }, value: { text: application.niNumber }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/ni-number", text: "Change" }] } },
+            { key: { text: "First name" }, value: { text: application.firstName }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/first-name", text: "Change" }] if journeyBase == "/v6-v5" else []) } },
+            { key: { text: "Last name" }, value: { text: application.lastName }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/last-name", text: "Change" }] if journeyBase == "/v6-v5" else []) } },
+            { key: { text: "Last name at birth" }, value: { text: application.lastName }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/last-name-birth", text: "Change" }] if journeyBase == "/v6-v5" else []) } },
+            { key: { text: "Date of birth" }, value: { text: application.dob }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/date-of-birth", text: "Change" }] if journeyBase == "/v6-v5" else []) } },
+            { key: { text: "National Insurance number" }, value: { text: application.niNumber }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/ni-number", text: "Change" }] if journeyBase == "/v6-v5" else []) } },
             { key: { text: "Applied for legal aid before" }, value: { text: "Yes" } },
             { key: { text: "Previous reference number" }, value: { text: application.prevReference } },
-            { key: { text: "Correspondence address" }, value: { html: application.correspondenceAddress }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/correspondence-address", text: "Change" }] } },
-            { key: { text: "Home address" }, value: { html: application.homeAddress }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/home-address", text: "Change" }] } }
+            { key: { text: "Correspondence address" }, value: { html: application.correspondenceAddress }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/correspondence-address", text: "Change" }] if journeyBase == "/v6-v5" else []) } },
+            { key: { text: "Home address" }, value: { html: application.homeAddress }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/home-address", text: "Change" }] if journeyBase == "/v6-v5" else []) } }
           ]
         }) }}
 
@@ -779,19 +806,19 @@
         {{ govukSummaryList({
           card: { title: { text: "Opponents" } },
           rows: [
-            { key: { text: "Opponent 1 name" }, value: { text: application.opponentName }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/opponent-name", text: "Change" }] } }
+            { key: { text: "Opponent 1 name" }, value: { text: application.opponentName }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/opponent-name", text: "Change" }] if journeyBase == "/v6-v5" else []) } }
           ]
         }) }}
 
         {% set childrenRows = [] %}
         {% if application.children and application.children.length > 0 %}
           {% set childrenRows = [
-            { key: { text: "Child 1 name" }, value: { text: application.children[0].name }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/child-name", text: "Change" }] } },
-            { key: { text: "Child 1 date of birth" }, value: { text: application.children[0].dob }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/child-1-dob", text: "Change" }] } }
+            { key: { text: "Child 1 name" }, value: { text: application.children[0].name }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/child-name", text: "Change" }] if journeyBase == "/v6-v5" else []) } },
+            { key: { text: "Child 1 date of birth" }, value: { text: application.children[0].dob }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/child-1-dob", text: "Change" }] if journeyBase == "/v6-v5" else []) } }
           ] %}
           {% if application.children.length > 1 %}
-            {% set childrenRows = (childrenRows.push({ key: { text: "Child 2 name" }, value: { text: application.children[1].name }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/child-2-name", text: "Change" }] } }), childrenRows) %}
-            {% set childrenRows = (childrenRows.push({ key: { text: "Child 2 date of birth" }, value: { text: application.children[1].dob }, actions: { items: [{ href: "/v6-v5/change/" ~ reference ~ "/child-2-dob", text: "Change" }] } }), childrenRows) %}
+            {% set childrenRows = (childrenRows.push({ key: { text: "Child 2 name" }, value: { text: application.children[1].name }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/child-2-name", text: "Change" }] if journeyBase == "/v6-v5" else []) } }), childrenRows) %}
+            {% set childrenRows = (childrenRows.push({ key: { text: "Child 2 date of birth" }, value: { text: application.children[1].dob }, actions: { items: ([{ href: journeyBase ~ "/change/" ~ reference ~ "/child-2-dob", text: "Change" }] if journeyBase == "/v6-v5" else []) } }), childrenRows) %}
           {% endif %}
         {% endif %}
 
@@ -811,7 +838,7 @@
           <div class="govuk-!-margin-top-6">
             {{ govukButton({
               text: "Make assessment",
-              href: "/v6-v5/decision-start?ref=" ~ reference,
+              href: journeyBase ~ "/decision-start?ref=" ~ reference,
               style: "background-color: #00703c; color: white;"
             }) }}
           </div>
@@ -906,7 +933,7 @@
 
         <!-- Add note form -->
         <h2 class="govuk-heading-s govuk-!-margin-top-6">Add a note</h2>
-        <form action="/v6-v5/application/{{ reference }}/add-note" method="post">
+        <form action="{{ journeyBase }}/application/{{ reference }}/add-note" method="post">
           {{ govukTextarea({
             name: "historyNote",
             id: "historyNote",
@@ -922,7 +949,11 @@
       {% set priorAuthorityHtml %}
         {% if hasPriorAuthority %}
           {% set priorAuthorityHasDecision = priorAuthorityApplication and (priorAuthorityApplication.status === "Granted" or priorAuthorityApplication.status === "Refused") %}
-          <h2 class="govuk-heading-l">Overview</h2>
+          {% if priorAuthorityReview %}
+            {% include "v6-v6/review-details.njk" %}
+          {% else %}
+            <h2 class="govuk-heading-l">Overview</h2>
+          {% endif %}
 
           <div class="govuk-summary-card">
             <div class="govuk-summary-card__title-wrapper">
@@ -975,7 +1006,7 @@
           {% if priorAuthorityType and 'Expert' in priorAuthorityType %}
             <div class="govuk-summary-card">
               <div class="govuk-summary-card__title-wrapper">
-                <h3 class="govuk-summary-card__title">Expert</h3>
+                <h3 class="govuk-summary-card__title">{{ 'Expert details' if priorAuthorityReview else 'Expert' }}</h3>
               </div>
               <div class="govuk-summary-card__content">
                 <dl class="govuk-summary-list">
@@ -1010,8 +1041,14 @@
                 <dl class="govuk-summary-list">
                   <div class="govuk-summary-list__row">
                     <dt class="govuk-summary-list__key">Apportioned</dt>
-                    <dd class="govuk-summary-list__value">No</dd>
+                    <dd class="govuk-summary-list__value">{{ 'Yes' if priorAuthorityReview and priorAuthorityApplication.apportioned else 'No' }}</dd>
                   </div>
+                  {% if priorAuthorityReview and priorAuthorityApplication.apportioned %}
+                    <div class="govuk-summary-list__row">
+                      <dt class="govuk-summary-list__key">Number of parties</dt>
+                      <dd class="govuk-summary-list__value">{{ priorAuthorityApplication.numberOfParties }}</dd>
+                    </div>
+                  {% endif %}
                   <div class="govuk-summary-list__row">
                     <dt class="govuk-summary-list__key">Hours requested</dt>
                     <dd class="govuk-summary-list__value">
@@ -1036,6 +1073,12 @@
                       {{ priorAuthorityApplication.expertJustification or ('Expert required to undertake psychiatric assessment on client, ordered by the court' if 'Psychiatrist' in priorAuthorityType else ('Expert physiotherapy assessment needed to establish client\'s functional capacity' if 'Physiotherapist' in priorAuthorityType else 'Expert medical assessment required for case preparation')) }}
                     </dd>
                   </div>
+                  {% if priorAuthorityReview and priorAuthorityApplication.apportioned %}
+                    <div class="govuk-summary-list__row">
+                      <dt class="govuk-summary-list__key">Amount claimed for this prior authority</dt>
+                      <dd class="govuk-summary-list__value">£{{ priorAuthorityApplication.amountClaimedForPriorAuthority }}</dd>
+                    </div>
+                  {% endif %}
                 </dl>
               </div>
             </div>
@@ -1086,15 +1129,15 @@
                     <td class="govuk-table__cell"><strong>Instruction_letter.pdf</strong></td>
                     <td class="govuk-table__cell">Letter of instruction</td>
                     <td class="govuk-table__cell">15 Feb 2026</td>
-                    <td class="govuk-table__cell"><a href="#" class="govuk-link">View</a></td>
+                    <td class="govuk-table__cell"><a href="{{ journeyBase ~ '/review-evidence/instruction?reference=' ~ reference if priorAuthorityReview else '#' }}" class="govuk-link"{% if priorAuthorityReview %} target="_blank" rel="noopener noreferrer"{% endif %}>View{% if priorAuthorityReview %}<span class="govuk-visually-hidden"> Instruction_letter.pdf (opens in a new tab)</span>{% endif %}</a></td>
                   </tr>
                   <tr class="govuk-table__row">
                     <td class="govuk-table__cell"><strong>Court_order_signed.png</strong></td>
                     <td class="govuk-table__cell">Court order</td>
                     <td class="govuk-table__cell">15 Feb 2026</td>
-                    <td class="govuk-table__cell"><a href="#" class="govuk-link">View</a></td>
+                    <td class="govuk-table__cell"><a href="{{ journeyBase ~ '/review-evidence/court-order?reference=' ~ reference if priorAuthorityReview else '#' }}" class="govuk-link"{% if priorAuthorityReview %} target="_blank" rel="noopener noreferrer"{% endif %}>View{% if priorAuthorityReview %}<span class="govuk-visually-hidden"> Court_order_signed.png (opens in a new tab)</span>{% endif %}</a></td>
                   </tr>
-                  {% if priorAuthorityType and 'Expert' in priorAuthorityType %}
+                  {% if not priorAuthorityReview and priorAuthorityType and 'Expert' in priorAuthorityType %}
                   <tr class="govuk-table__row">
                     <td class="govuk-table__cell"><strong>Dr_Smith_estimate.doc</strong></td>
                     <td class="govuk-table__cell">Estimate of cost</td>
@@ -1113,6 +1156,7 @@
             </div>
           </div>
 
+          {% if not priorAuthorityReview %}
           <h2 class="govuk-heading-m govuk-!-margin-top-8">Previous applications</h2>
 
           <div class="govuk-summary-card">
@@ -1195,10 +1239,11 @@
             </div>
           </div>
 
+          {% endif %}
           {% if not priorAuthorityHasDecision %}
-            {% set priorAuthorityAssessmentHref = "/v6-v5/counsel-assessment/decision?reference=" + reference %}
+            {% set priorAuthorityAssessmentHref = journeyBase ~ "/counsel-assessment/decision?reference=" + reference %}
             {% if priorAuthorityType and 'Expert' in priorAuthorityType %}
-              {% set priorAuthorityAssessmentHref = "/v6-v5/expert-assessment/decision?reference=" + reference %}
+              {% set priorAuthorityAssessmentHref = journeyBase ~ "/expert-assessment/decision?reference=" + reference %}
             {% endif %}
             <div class="govuk-!-margin-top-8">
               {{ govukButton({
@@ -1268,6 +1313,9 @@
   <script type="module" src="/public/javascripts/application.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', function () {
+      {% if priorAuthorityReview %}
+        if (!window.location.hash) window.location.hash = '#prior-authority';
+      {% endif %}
       const pageStatusTag = document.getElementById('page-status-tag');
       const initialStatusTemplate = document.getElementById('initial-status-tag-template');
       const priorAuthorityStatusTemplate = document.getElementById('prior-authority-status-tag-template');

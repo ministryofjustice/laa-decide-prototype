@@ -1,0 +1,70 @@
+<h2 class="govuk-heading-m">Prior authority review</h2>
+
+<div class="govuk-inset-text">{{ priorAuthorityReview.reviewDetails.refusalReason }}</div>
+
+<div class="govuk-summary-card" id="review-details">
+  <div class="govuk-summary-card__title-wrapper">
+    <h3 class="govuk-summary-card__title">Review details</h3>
+    {% if isAssigned and not priorAuthorityReview.decisionType %}
+      <ul class="govuk-summary-card__actions">
+        <li class="govuk-summary-card__action">
+          <a class="govuk-link" href="{{ journeyBase }}/expert-assessment/decision?reference={{ reference }}">Make a decision<span class="govuk-visually-hidden"> on the prior authority review</span></a>
+        </li>
+      </ul>
+    {% endif %}
+  </div>
+  <div class="govuk-summary-card__content">
+    {% set reviewedDecisionHtml %}
+      {% include "v6-v6/review-decision-summary.njk" %}
+    {% endset %}
+    {{ govukSummaryList({
+      classes: "govuk-!-margin-bottom-0",
+      rows: [
+        {
+          key: { text: "Reason for review" },
+          value: { text: priorAuthorityReview.reviewDetails.reason }
+        },
+        {
+          key: { text: "Decision being reviewed" },
+          value: { html: reviewedDecisionHtml }
+        },
+        {
+          key: { text: "Date submitted" },
+          value: { text: priorAuthorityReview.submitted }
+        },
+        {
+          key: { text: "Supporting evidence" },
+          value: { html: "<a class='govuk-link' href='" ~ journeyBase ~ "/review-evidence/new-evidence?reference=" ~ reference ~ "' target='_blank' rel='noopener noreferrer'>" ~ priorAuthorityReview.reviewDetails.evidenceName ~ "<span class='govuk-visually-hidden'> (opens in a new tab)</span></a><br>" ~ priorAuthorityReview.reviewDetails.evidenceDate }
+        }
+      ]
+    }) }}
+    <dl class="govuk-summary-list govuk-!-margin-bottom-0">
+      <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Status</dt>
+        <dd class="govuk-summary-list__value">
+          {% if priorAuthorityReview.status == 'Granted' %}
+            {{ govukTag({ text: "Granted", classes: "govuk-tag--green" }) }}
+          {% elif priorAuthorityReview.status == 'Refused' %}
+            {{ govukTag({ text: "Refused", classes: "govuk-tag--red" }) }}
+          {% elif isAssigned %}
+            {{ govukTag({ text: "In progress", classes: "govuk-tag--light-blue" }) }}
+          {% else %}
+            {{ govukTag({ text: "Submitted", classes: "govuk-tag--pink" }) }}
+          {% endif %}
+        </dd>
+      </div>
+      {% if priorAuthorityReview.decisionExplanation %}
+        <div class="govuk-summary-list__row">
+          <dt class="govuk-summary-list__key">Decision explanation</dt>
+          <dd class="govuk-summary-list__value">{{ priorAuthorityReview.decisionExplanation }}</dd>
+        </div>
+      {% endif %}
+      {% if priorAuthorityReview.grantedAmount %}
+        <div class="govuk-summary-list__row">
+          <dt class="govuk-summary-list__key">Total amount granted</dt>
+          <dd class="govuk-summary-list__value">£{{ priorAuthorityReview.grantedAmount }}</dd>
+        </div>
+      {% endif %}
+    </dl>
+  </div>
+</div>

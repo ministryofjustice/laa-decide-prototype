@@ -25,7 +25,7 @@ Application history - {{ reference }}
 
 <div class="govuk-grid-row">
   <div class="govuk-grid-column-two-thirds">
-    <a href="/v6-v5/application/{{ reference }}" class="govuk-back-link">Back to application</a>
+    <a href="{{ journeyBase }}/application/{{ reference }}" class="govuk-back-link">Back to application</a>
 
     {{ govukTag({
       text: "In progress",
@@ -42,13 +42,13 @@ Application history - {{ reference }}
     <nav class="moj-sub-navigation" aria-label="Application navigation">
       <ul class="moj-sub-navigation__list">
         <li class="moj-sub-navigation__item">
-          <a class="moj-sub-navigation__link" href="/v6-v5/application/{{ reference }}">Application details</a>
+          <a class="moj-sub-navigation__link" href="{{ journeyBase }}/application/{{ reference }}">Application details</a>
         </li>
         <li class="moj-sub-navigation__item">
-          <a class="moj-sub-navigation__link" href="/v6-v5/application/{{ reference }}#people">People</a>
+          <a class="moj-sub-navigation__link" href="{{ journeyBase }}/application/{{ reference }}#people">People</a>
         </li>
         <li class="moj-sub-navigation__item">
-          <a class="moj-sub-navigation__link" aria-current="page" href="/v6-v5/application/{{ reference }}/history">Application history</a>
+          <a class="moj-sub-navigation__link" aria-current="page" href="{{ journeyBase }}/application/{{ reference }}/history">Application history</a>
         </li>
       </ul>
     </nav>
@@ -100,7 +100,7 @@ Application history - {{ reference }}
     <h2 class="govuk-heading-m">Add a note</h2>
     <p class="govuk-body govuk-hint">This information is for internal use only</p>
 
-    <form method="POST" action="/v6-v5/application/{{ reference }}/add-note">
+    <form method="POST" action="{{ journeyBase }}/application/{{ reference }}/add-note">
       <div class="govuk-form-group">
         {{ govukTextarea({
           name: "historyNote",

@@ -21,7 +21,7 @@
         text: "joann.barton@law.com"
       },
       {
-        href: '/v6-v5/sign-out',
+        href: journeyBase ~ '/sign-out',
         text: "Sign out"
       }
     ]
@@ -36,15 +36,15 @@
       },
       {
         text: 'Open applications',
-        href: '/v6-v5/open-applications'
+        href: journeyBase ~ '/open-applications'
       },
       {
         text: 'Your list',
-        href: '/v6-v5/yourlist'
+        href: journeyBase ~ '/yourlist'
       },
       {
         text: 'Search',
-        href: '/v6-v5/search'
+        href: journeyBase ~ '/search'
       }
     ]
   }) }}
@@ -82,7 +82,7 @@
     <h2 class="govuk-heading-m govuk-!-margin-top-7">Justification</h2>
     <p class="govuk-body">We will share this justification with the provider in the grant notification email. You will also find this saved in the application history.</p>
 
-    <form action="/v6-v5/expert-assessment/refuse-justification-handler" method="post" novalidate>
+    <form action="{{ journeyBase }}/expert-assessment/refuse-justification-handler" method="post" novalidate>
 
       {{ govukTextarea({
         name: "expert-refuse-justification",

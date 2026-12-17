@@ -3,6 +3,8 @@
 {% from "govuk/components/header/macro.njk" import govukHeader %}
 {% from "moj/components/primary-navigation/macro.njk" import mojPrimaryNavigation %}
 {% from "govuk/components/error-summary/macro.njk" import govukErrorSummary %}
+{% from "govuk/components/summary-list/macro.njk" import govukSummaryList %}
+{% from "govuk/components/character-count/macro.njk" import govukCharacterCount %}
 
 {% block pageTitle %}
   Make a decision - Prior Authority - GOV.UK
@@ -19,7 +21,7 @@
         text: "joann.barton@law.com"
       },
       {
-        href: '/v6-v5/sign-out',
+        href: journeyBase ~ '/sign-out',
         text: "Sign out"
       }
     ]
@@ -34,24 +36,30 @@
       },
       {
         text: 'Open applications',
-        href: '/v6-v5/open-applications'
+        href: journeyBase ~ '/open-applications'
       },
       {
         text: 'Your list',
-        href: '/v6-v5/yourlist'
+        href: journeyBase ~ '/yourlist'
       },
       {
         text: 'Search',
-        href: '/v6-v5/search'
+        href: journeyBase ~ '/search'
       }
     ]
   }) }}
 {% endblock %}
 
 {% block beforeContent %}
+  {% if priorAuthorityReview %}
+    {{ govukPhaseBanner({
+      tag: { text: "Beta" },
+      html: 'This is a new service – your <a class="govuk-link" href="#">feedback</a> will help us to improve it.'
+    }) }}
+  {% endif %}
   {{ govukBackLink({
     text: "Back",
-    href: "javascript:window.history.back()"
+    href: journeyBase ~ "/application/" ~ reference ~ "#prior-authority" if priorAuthorityReview else "javascript:window.history.back()"
   }) }}
 {% endblock %}
 
@@ -64,27 +72,54 @@
       {% set decisionErrorMessage = { text: errors.decision } %}
     {% endif %}
 
+    {% set errorList = [] %}
     {% if errors and errors.decision %}
+      {% set errorList = (errorList.push({ text: errors.decision, href: "#expert-decision" }), errorList) %}
+    {% endif %}
+    {% if errors and errors.explanation %}
+      {% set errorList = (errorList.push({ text: errors.explanation, href: "#review-decision-explanation" }), errorList) %}
+    {% endif %}
+    {% if errorList.length %}
       {{ govukErrorSummary({
         titleText: "There is a problem",
-        errorList: [
+        errorList: errorList
+      }) }}
+    {% endif %}
+
+    {% if priorAuthorityReview %}
+      <span class="govuk-caption-m">Application reference</span>
+      <p class="govuk-body-l govuk-!-margin-bottom-6">{{ reference }}</p>
+      <h1 class="govuk-heading-l">Make a decision</h1>
+      <p class="govuk-body govuk-!-margin-bottom-6">This decision will be shared with the provider and recorded in application history.</p>
+
+      <h2 class="govuk-heading-m">Prior authority review details</h2>
+      {% set reviewedDecisionHtml %}
+        {% include "v6-v6/review-decision-summary.njk" %}
+      {% endset %}
+      {{ govukSummaryList({
+        classes: "govuk-!-margin-bottom-8",
+        rows: [
           {
-            text: errors.decision,
-            href: "#expert-decision"
+            key: { text: "Reason for review" },
+            value: { text: priorAuthorityReview.reviewDetails.reason }
+          },
+          {
+            key: { text: "Decision being reviewed" },
+            value: { html: reviewedDecisionHtml }
           }
         ]
       }) }}
     {% endif %}
 
-    <form action="/v6-v5/expert-assessment/decision-handler" method="post" novalidate>
+    <form action="{{ journeyBase }}/expert-assessment/decision-handler" method="post" novalidate>
       {{ govukRadios({
         name: "expert-decision",
         idPrefix: "expert-decision",
         fieldset: {
           legend: {
-            text: "Make a decision",
-            isPageHeading: true,
-            classes: "govuk-fieldset__legend--l"
+            text: "What is your overall decision?" if priorAuthorityReview else "Make a decision",
+            isPageHeading: not priorAuthorityReview,
+            classes: "govuk-fieldset__legend--m" if priorAuthorityReview else "govuk-fieldset__legend--l"
           }
         },
         errorMessage: decisionErrorMessage,
@@ -102,8 +137,26 @@
         ]
       }) }}
 
+      {% if priorAuthorityReview %}
+        <div id="review-explanation-container">
+          {{ govukCharacterCount({
+            name: "review-decision-explanation",
+            id: "review-decision-explanation",
+            maxlength: 10000,
+            rows: 5,
+            label: {
+              text: "Explain your decision",
+              classes: "govuk-label--m"
+            },
+            hint: { text: "We will share this with the provider. You will also find this saved in the application history." },
+            value: data['review-decision-explanation'],
+            errorMessage: { text: errors.explanation } if errors and errors.explanation else null
+          }) }}
+        </div>
+      {% endif %}
+
       {{ govukButton({
-        text: "Save and continue"
+        text: "Continue" if priorAuthorityReview else "Save and continue"
       }) }}
     </form>
   </div>
@@ -115,6 +168,14 @@
     (function () {
       const decisionRadios = document.querySelectorAll('input[name="expert-decision"]');
       if (!decisionRadios.length) return;
+
+      const explanationContainer = document.getElementById('review-explanation-container');
+      function updateExplanationVisibility() {
+        if (explanationContainer) {
+          explanationContainer.hidden = !Array.from(decisionRadios).some(radio => radio.checked);
+        }
+      }
+      updateExplanationVisibility();
 
       function clearVisibleErrors() {
         const errorSummary = document.querySelector('.govuk-error-summary');
@@ -141,6 +202,7 @@
 
       decisionRadios.forEach(function (radio) {
         radio.addEventListener('change', clearVisibleErrors);
+        radio.addEventListener('change', updateExplanationVisibility);
       });
     })();
   </script>

@@ -4,12 +4,12 @@
   {{ govukPhaseBanner({ tag: { text: "Beta" }, html: 'This is a new service - your <a class="govuk-link" href="#">feedback</a> will help us to improve it.' }) }}
   {{ govukBackLink({
     text: "Back",
-    href: "/v6-v5/application/" ~ reference ~ ("/redeterminations/new-proceedings/decision" if draft.proceedingMode == "new" else "/redeterminations/decision")
+    href: journeyBase ~ "/application/" ~ reference ~ ("/redeterminations/new-proceedings/decision" if draft.proceedingMode == "new" else "/redeterminations/decision")
   }) }}
 {% endblock %}
 
 {% macro summaryCard(title, decision, role, scope, service, explanation, grantDate, grantDateType, changeHref, anchor, decisionHref, explanationHref, changeExplanation, originalProceeding, originalRole) %}
-  {% set detailsHref = changeHref ~ anchor if anchor == "#additional-proceedings" else "/v6-v5/application/" ~ reference ~ "/redeterminations/proceeding/" ~ (anchor | replace('#request-heading-', '')) ~ "/edit?from=check-answers" %}
+  {% set detailsHref = changeHref ~ anchor if anchor == "#additional-proceedings" else journeyBase ~ "/application/" ~ reference ~ "/redeterminations/proceeding/" ~ (anchor | replace('#request-heading-', '')) ~ "/edit?from=check-answers" %}
   {% set decisionTarget = (decisionHref or (changeHref ~ anchor)) | replace('#request-heading-', '#decision-') %}
   {% set dateTarget = decisionTarget | replace('#decision-', '#certificate-grant-date-type-') %}
   <div class="govuk-summary-card govuk-!-margin-bottom-6">
@@ -70,8 +70,8 @@
 {% endmacro %}
 
 {% block content %}
-  {% set changeHref = "/v6-v5/application/" ~ reference ~ "/redeterminations/decision" %}
-  {% set newDecisionHref = "/v6-v5/application/" ~ reference ~ "/redeterminations/new-proceedings/decision" %}
+  {% set changeHref = journeyBase ~ "/application/" ~ reference ~ "/redeterminations/decision" %}
+  {% set newDecisionHref = journeyBase ~ "/application/" ~ reference ~ "/redeterminations/new-proceedings/decision" %}
   <div class="govuk-grid-row"><div class="govuk-grid-column-two-thirds">
     <p class="govuk-body-l govuk-!-margin-bottom-1">Application reference</p>
     <p class="govuk-heading-l">{{ reference }}</p>
@@ -83,6 +83,6 @@
     {% for item in draft.additions %}
       {{ summaryCard(item.proceedingName, "Grant" if item.decision == "grant" else "Refuse", item.clientRole, item.scopeLimitations, item.levelOfService, item.explanation, item.certificateGrantDate, item.certificateGrantDateType, changeHref, "#additional-proceedings", newDecisionHref ~ "#request-heading-new-" ~ loop.index0, newDecisionHref ~ "#explanation-new-" ~ loop.index0) }}
     {% endfor %}
-    <form method="post" action="/v6-v5/application/{{ reference }}/redeterminations/check-answers">{{ govukButton({ text: "Submit decision" }) }}</form>
+    <form method="post" action="{{ journeyBase }}/application/{{ reference }}/redeterminations/check-answers">{{ govukButton({ text: "Submit decision" }) }}</form>
   </div></div>
 {% endblock %}

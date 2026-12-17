@@ -26,7 +26,7 @@
         text: "joann.barton@law.com"
       },
       {
-        href: '/v6-v5/sign-out',
+        href: journeyBase ~ '/sign-out',
         text: "Sign out"
       }
     ]
@@ -41,15 +41,15 @@
       },
       {
         text: 'Open applications',
-        href: '/v6-v5/open-applications'
+        href: journeyBase ~ '/open-applications'
       },
       {
         text: 'Your list',
-        href: '/v6-v5/yourlist'
+        href: journeyBase ~ '/yourlist'
       },
       {
         text: 'Search',
-        href: '/v6-v5/search'
+        href: journeyBase ~ '/search'
       }
     ]
   }) }}
@@ -108,7 +108,7 @@
             {% for app in applications %}
               <tr class="govuk-table__row">
                 <td class="govuk-table__cell">
-                  <a href="/v6-v5/application/{{ app.ref }}{% if app.isPriorAuthority %}?isPriorAuthority=true#prior-authority{% elif app.isRedetermination %}?isRedetermination=true&amp;redeterminationIndex={{ app.redeterminationOrder }}{% endif %}" class="govuk-link">
+                  <a href="{{ journeyBase }}/application/{{ app.ref }}{% if app.isPriorAuthority %}?isPriorAuthority=true#prior-authority{% elif app.isRedetermination %}?isRedetermination=true&amp;redeterminationIndex={{ app.redeterminationOrder }}{% endif %}" class="govuk-link">
                     {{ app.ref }}
                   </a>
                 </td>
@@ -131,7 +131,7 @@
                   <strong>{{ app.matterType.title }}</strong><br>{{ app.matterType.subtext }}
                 </td>
                 <td class="govuk-table__cell">
-                  <a href="/v6-v5/reassign?reference={{ app.ref }}&isPriorAuthority={{ app.isPriorAuthority and 'true' or 'false' }}" class="govuk-link">Reassign</a>
+                  <a href="{{ journeyBase }}/reassign?reference={{ app.ref }}&isPriorAuthority={{ app.isPriorAuthority and 'true' or 'false' }}" class="govuk-link">Reassign</a>
                 </td>
               </tr>
             {% endfor %}

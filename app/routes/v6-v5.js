@@ -4,14 +4,20 @@
 //
 
 const govukPrototypeKit = require('govuk-prototype-kit')
-const router = govukPrototypeKit.requests.setupRouter()
 const { sortApplicationsBySubmittedDate } = require('../services/application.service')
 const { ensureTestingScenarios, resetCompletedLouiseScenario, documents: testingScenarioDocuments, references: testingScenarioReferences } = require('../services/v5-testing-scenarios')
+const { groupRedeterminationApplications, getRedeterminationsForReference: getRedeterminationsFromData } = require('../services/group-redetermination-applications')
+const { ensurePriorAuthorityReview, ensureOpenPriorAuthorityReviews, findReview, randomizeReviewReason, validateReviewDecision } = require('../services/v6-prior-authority-review')
+
+function createRouter({ versionKey = 'v6-v5', basePath = '/v6-v5', includePriorAuthorityReview = false } = {}) {
+const router = govukPrototypeKit.requests.setupRouter()
+const isStandalonePrototype = versionKey !== 'consolidated-proceedings-v6';
 
 router.use(function(req, res, next) {
   req.session.data = req.session.data || {};
-  const versionData = req.session.data['v6-v5'] || (req.session.data['v6-v5'] = {});
+  const versionData = req.session.data[versionKey] || (req.session.data[versionKey] = {});
   ensureTestingScenarios(versionData);
+  if (includePriorAuthorityReview) ensurePriorAuthorityReview(versionData);
   if (req.method === 'GET' && req.accepts('html')) {
     const journey = req.path.match(/^\/application\/([^/]+)\/redeterminations(?:\/|$)/);
     const application = req.path.match(/^\/application\/([^/]+)\/?$/);
@@ -27,13 +33,70 @@ router.use(function(req, res, next) {
   }
   Object.assign(versionData, req.body || {});
   res.locals.data = versionData;
+  res.locals.journeyBase = basePath;
+  res.locals.navigationBase = isStandalonePrototype ? basePath : '/v6';
+  res.locals.isStandalonePrototype = isStandalonePrototype;
+  res.locals.includePriorAuthorityReview = includePriorAuthorityReview;
+  if (includePriorAuthorityReview && req.path.startsWith('/expert-assessment/')) {
+    const reference = req.query.reference || versionData['expert-assessment-reference'];
+    const review = findReview(versionData, reference);
+    if (review && req.path !== '/expert-assessment/confirmation') {
+      const assigned = (versionData['assigned-applications'] || [])
+        .some(application => application.ref === reference && application.isPriorAuthorityReview);
+      if (!assigned || review.decisionType) {
+        return res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '#prior-authority');
+      }
+      if (!['/expert-assessment/decision', '/expert-assessment/decision-handler',
+        '/expert-assessment/check-your-answers', '/expert-assessment/submit-assessment'].includes(req.path)) {
+        return res.redirect(basePath + '/expert-assessment/decision?reference=' + encodeURIComponent(reference));
+      }
+    }
+  }
   const decisionJourney = req.path.match(/^\/application\/([^/]+)\/redeterminations?(?:\/|$)/);
   if (decisionJourney && versionData['mock-request-types']?.[decodeURIComponent(decisionJourney[1])]) {
-    res.redirect('/v6-v5/application/' + decisionJourney[1] + '?isRedetermination=true');
+    res.redirect(basePath + '/application/' + decisionJourney[1] + '?isRedetermination=true');
     return;
   }
   next();
 });
+
+if (!isStandalonePrototype) {
+  router.get('/add-application/:reference', function(req, res, next) {
+    const data = req.session.data[versionKey];
+    const reference = req.params.reference;
+    const requests = (data['open-applications-all'] || []).filter(application =>
+      application.ref === reference && application.isRedetermination);
+    if (!requests.length) {
+      return res.status(404).json({ success: false, error: 'Application is not available for assignment' });
+    }
+
+    data['assigned-applications'] = data['assigned-applications'] || [];
+    const assignedIds = new Set(data['assigned-applications'].map(application => application.redeterminationId));
+    const pending = requests.filter(application => !assignedIds.has(application.redeterminationId)
+      && !data['redetermination-decision-store']?.[`${reference}|${application.redeterminationOrder}`]);
+    if (!pending.length) {
+      return res.status(409).json({ success: false, error: 'Application is already assigned or decided' });
+    }
+
+    const addedDate = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    pending.forEach(application => data['assigned-applications'].push({
+      ...application, caseworker: 'Caseworker name', addedDate, lastUpdated: addedDate
+    }));
+    const assignedRequestIds = new Set(pending.map(application => application.redeterminationId));
+    data['open-applications-all'] = data['open-applications-all'].filter(application =>
+      !assignedRequestIds.has(application.redeterminationId));
+    data['open-applications'] = (data['open-applications'] || []).filter(application =>
+      !assignedRequestIds.has(application.redeterminationId));
+    addHistoryEvent(req, reference, 'Add proceedings assigned to your list', 'Caseworker name');
+    req.session.save(error => {
+      if (error) return next(error);
+      if (req.xhr || req.headers['x-requested-with'] === 'XMLHttpRequest') {
+        return res.json({ success: true, ref: reference, addedCount: 1, linkedAddedCount: 0 });
+      }
+      res.redirect('/v6/open-applications');
+    });
+  });
+}
 
 // Helper function to restore decision data to an application
 function restoreDecisionData(application, decisionStore) {
@@ -99,65 +162,65 @@ function reconstructApplicationAtVersion(application, history, versionIndex) {
 
 router.post('/send-back-check', function(request, response) {
 
-    var sendbackCheck = request.session.data['v6-v5']['rejection-reason']
+    var sendbackCheck = request.session.data[versionKey]['rejection-reason']
     if (sendbackCheck == "rfi") {
-        response.redirect("/v6-v5/my-applications-rfi")
+        response.redirect(basePath + "/my-applications-rfi")
     }  else if (sendbackCheck == "withdraw") {
-      response.redirect("/v6-v5/my-applications-withdraw")
+      response.redirect(basePath + "/my-applications-withdraw")
     }  else {
-      response.redirect("/v6-v5/my-applications-rejected")
+      response.redirect(basePath + "/my-applications-rejected")
     }
 });
 
 router.post('/merits-check', function(request, response) {
 
-    var meritsCheck = request.session.data['v6-v5']['application_2_proceeding_1_certificate_1']
+    var meritsCheck = request.session.data[versionKey]['application_2_proceeding_1_certificate_1']
     if (meritsCheck == "granted") {
-        response.redirect("/v6-v5/merits-assessment-emergency-costs")
+        response.redirect(basePath + "/merits-assessment-emergency-costs")
     } else {
-      response.redirect("/v6-v5/merits-assessment-substantive")
+      response.redirect(basePath + "/merits-assessment-substantive")
     }
 });
 
 router.post('/merits-check2', function(request, response) {
 
-    var meritsCheck2 = request.session.data['v6-v5']['application_1_proceeding_1_certificate_2']
+    var meritsCheck2 = request.session.data[versionKey]['application_1_proceeding_1_certificate_2']
     if (meritsCheck2 == "granted") {
-        response.redirect("/v6-v5/merits-assessment-substantive-costs")
+        response.redirect(basePath + "/merits-assessment-substantive-costs")
     } else {
-      response.redirect("/v6-v5/decision-communication")
+      response.redirect(basePath + "/decision-communication")
     }
 });
 
 router.get('/decision-start', function(req, res) {
   const reference = req.query.ref;
-  const isAssigned = reference && (req.session.data['v6-v5']['assigned-applications'] || [])
+  const isAssigned = reference && (req.session.data[versionKey]['assigned-applications'] || [])
     .some(application => application.ref === reference);
 
   if (!isAssigned) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference || ''));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference || ''));
     return;
   }
 
-  const currentReference = req.session.data['v6-v5']['decision-reference'];
+  const currentReference = req.session.data[versionKey]['decision-reference'];
 
   if (reference && reference !== currentReference) {
-    delete req.session.data['v6-v5']['overall-decision'];
-    delete req.session.data['v6-v5']['overall-decision-errors'];
-    delete req.session.data['v6-v5']['cert-date-type'];
-    delete req.session.data['v6-v5']['cert-date-day'];
-    delete req.session.data['v6-v5']['cert-date-month'];
-    delete req.session.data['v6-v5']['cert-date-year'];
-    delete req.session.data['v6-v5']['cert-date-display'];
-    delete req.session.data['v6-v5']['refusal-reason'];
-    delete req.session.data['v6-v5']['refuse-justification'];
-    delete req.session.data['v6-v5']['refuse-reason-errors'];
+    delete req.session.data[versionKey]['overall-decision'];
+    delete req.session.data[versionKey]['overall-decision-errors'];
+    delete req.session.data[versionKey]['cert-date-type'];
+    delete req.session.data[versionKey]['cert-date-day'];
+    delete req.session.data[versionKey]['cert-date-month'];
+    delete req.session.data[versionKey]['cert-date-year'];
+    delete req.session.data[versionKey]['cert-date-display'];
+    delete req.session.data[versionKey]['refusal-reason'];
+    delete req.session.data[versionKey]['refuse-justification'];
+    delete req.session.data[versionKey]['refuse-reason-errors'];
   }
 
   if (reference) {
-    req.session.data['v6-v5']['decision-reference'] = reference;
+    req.session.data[versionKey]['decision-reference'] = reference;
   }
-  res.redirect('/v6-v5/overall-decision');
+  res.redirect(basePath + '/overall-decision');
 });
 
 router.post('/decision-check', function(request, response) {
@@ -169,15 +232,15 @@ router.post('/decision-check', function(request, response) {
   }
 
   if (Object.keys(errors).length > 0) {
-    request.session.data['v6-v5']['overall-decision-errors'] = errors
-    response.redirect('/v6-v5/overall-decision')
+    request.session.data[versionKey]['overall-decision-errors'] = errors
+    response.redirect(basePath + '/overall-decision')
     return
   }
 
   if (decisionCheck == "refuse") {
-    response.redirect("/v6-v5/refuse-reason")
+    response.redirect(basePath + "/refuse-reason")
   } else {
-    response.redirect("/v6-v5/grant-certificate-date")
+    response.redirect(basePath + "/grant-certificate-date")
   }
 });
 
@@ -199,8 +262,8 @@ router.post('/grant-date-submit', function(request, response) {
   }
 
   if (Object.keys(errors).length > 0) {
-    request.session.data['v6-v5']['grant-certificate-date-errors'] = errors
-    response.redirect('/v6-v5/grant-certificate-date')
+    request.session.data[versionKey]['grant-certificate-date-errors'] = errors
+    response.redirect(basePath + '/grant-certificate-date')
     return
   }
 
@@ -208,22 +271,22 @@ router.post('/grant-date-submit', function(request, response) {
     var displayDate = "12 June 2026" // Default
 
     // Get the application to find its submitted date
-    var decisionReference = request.session.data['v6-v5']['decision-reference']
+    var decisionReference = request.session.data[versionKey]['decision-reference']
     var application = null
 
     // Search for application in assigned or open applications
-    if (request.session.data['v6-v5']['assigned-applications']) {
-        application = request.session.data['v6-v5']['assigned-applications'].find(app => app.ref === decisionReference)
+    if (request.session.data[versionKey]['assigned-applications']) {
+        application = request.session.data[versionKey]['assigned-applications'].find(app => app.ref === decisionReference)
     }
-    if (!application && request.session.data['v6-v5']['open-applications']) {
-        application = request.session.data['v6-v5']['open-applications'].find(app => app.ref === decisionReference)
+    if (!application && request.session.data[versionKey]['open-applications']) {
+        application = request.session.data[versionKey]['open-applications'].find(app => app.ref === decisionReference)
     }
 
     if (certDateType === 'another-date') {
         // Format the entered date
-        var day = request.session.data['v6-v5']['cert-date-day']
-        var month = request.session.data['v6-v5']['cert-date-month']
-        var year = request.session.data['v6-v5']['cert-date-year']
+        var day = request.session.data[versionKey]['cert-date-day']
+        var month = request.session.data[versionKey]['cert-date-month']
+        var year = request.session.data[versionKey]['cert-date-year']
         if (day && month && year) {
             // Format as "DD Mon YYYY"
             var monthNames = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -240,8 +303,8 @@ router.post('/grant-date-submit', function(request, response) {
         }
     }
 
-    request.session.data['v6-v5']['cert-date-display'] = displayDate
-    response.redirect("/v6-v5/check-answers")
+    request.session.data[versionKey]['cert-date-display'] = displayDate
+    response.redirect(basePath + "/check-answers")
 });
 
 router.post('/refuse-submit', function(request, response) {
@@ -258,44 +321,44 @@ router.post('/refuse-submit', function(request, response) {
   }
 
   if (Object.keys(errors).length > 0) {
-    request.session.data['v6-v5']['refuse-reason-errors'] = errors
-    response.redirect('/v6-v5/refuse-reason')
+    request.session.data[versionKey]['refuse-reason-errors'] = errors
+    response.redirect(basePath + '/refuse-reason')
     return
   }
 
-  request.session.data['v6-v5']['refuse-justification'] = refuseJustification
+  request.session.data[versionKey]['refuse-justification'] = refuseJustification
 
   // Refusal reason and justification stored in session from form
-  response.redirect("/v6-v5/check-answers")
+  response.redirect(basePath + "/check-answers")
 });
 
 router.post('/refuse-decision-submit', function(request, response) {
     // Handle refuse decision from error page
-    var decisionReference = request.session.data['v6-v5']['decision-reference']
+    var decisionReference = request.session.data[versionKey]['decision-reference']
     var application = null
 
     // Search for application in assigned or open applications
-    if (request.session.data['v6-v5']['assigned-applications']) {
-        application = request.session.data['v6-v5']['assigned-applications'].find(app => app.ref === decisionReference)
+    if (request.session.data[versionKey]['assigned-applications']) {
+        application = request.session.data[versionKey]['assigned-applications'].find(app => app.ref === decisionReference)
     }
-    if (!application && request.session.data['v6-v5']['open-applications']) {
-        application = request.session.data['v6-v5']['open-applications'].find(app => app.ref === decisionReference)
+    if (!application && request.session.data[versionKey]['open-applications']) {
+        application = request.session.data[versionKey]['open-applications'].find(app => app.ref === decisionReference)
     }
 
     if (application) {
         // Initialize decision store if needed
-        if (!request.session.data['v6-v5']['decision-store']) {
-            request.session.data['v6-v5']['decision-store'] = {};
+        if (!request.session.data[versionKey]['decision-store']) {
+            request.session.data[versionKey]['decision-store'] = {};
         }
 
         // Update application with refuse decision
         application.status = 'Refused'
         application.decisionDate = '27 Jun 2026'
         application.decisionType = 'Refuse'
-        application.refusalReason = request.session.data['v6-v5']['refusal-reason'] || 'Applicant does not meet the merits test'
+        application.refusalReason = request.session.data[versionKey]['refusal-reason'] || 'Applicant does not meet the merits test'
 
         // Save decision to persistent store
-        request.session.data['v6-v5']['decision-store'][decisionReference] = {
+        request.session.data[versionKey]['decision-store'][decisionReference] = {
             status: 'Refused',
             decisionDate: '27 Jun 2026',
             decisionType: 'Refuse',
@@ -303,11 +366,11 @@ router.post('/refuse-decision-submit', function(request, response) {
         };
 
         // Add to application history
-        if (!request.session.data['v6-v5']['app-history']) {
-            request.session.data['v6-v5']['app-history'] = {}
+        if (!request.session.data[versionKey]['app-history']) {
+            request.session.data[versionKey]['app-history'] = {}
         }
-        if (!request.session.data['v6-v5']['app-history'][decisionReference]) {
-            request.session.data['v6-v5']['app-history'][decisionReference] = []
+        if (!request.session.data[versionKey]['app-history'][decisionReference]) {
+            request.session.data[versionKey]['app-history'][decisionReference] = []
         }
 
         // Generate current timestamp
@@ -316,10 +379,10 @@ router.post('/refuse-decision-submit', function(request, response) {
         const timeStr = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
         const datetime = dateStr + ' ' + timeStr;
         const caseworker = application.caseworker || 'Mo Bradshaw';
-        const refusalReason = request.session.data['v6-v5']['refusal-reason'] || 'Not specified';
-        const justification = request.session.data['v6-v5']['refuse-justification'] || '';
+        const refusalReason = request.session.data[versionKey]['refusal-reason'] || 'Not specified';
+        const justification = request.session.data[versionKey]['refuse-justification'] || '';
 
-        request.session.data['v6-v5']['app-history'][decisionReference].push({
+        request.session.data[versionKey]['app-history'][decisionReference].push({
             timestamp: datetime,
             action: 'Initial application refused',
             caseworker: caseworker,
@@ -328,69 +391,69 @@ router.post('/refuse-decision-submit', function(request, response) {
               To: 'Refused'
             },
             details: justification || null,
-            versionLink: '/v6-v5/application/' + decisionReference
+            versionLink: basePath + '/application/' + decisionReference
         })
 
         // Move application from assigned to completed (decided) list
-        if (request.session.data['v6-v5']['assigned-applications']) {
-            const decidedApp = request.session.data['v6-v5']['assigned-applications'].find(app => app.ref === decisionReference)
+        if (request.session.data[versionKey]['assigned-applications']) {
+            const decidedApp = request.session.data[versionKey]['assigned-applications'].find(app => app.ref === decisionReference)
             if (decidedApp) {
-                if (!request.session.data['v6-v5']['completed-applications']) {
-                    request.session.data['v6-v5']['completed-applications'] = []
+                if (!request.session.data[versionKey]['completed-applications']) {
+                    request.session.data[versionKey]['completed-applications'] = []
                 }
-                request.session.data['v6-v5']['completed-applications'].push(decidedApp)
-                request.session.data['v6-v5']['assigned-applications'] = request.session.data['v6-v5']['assigned-applications'].filter(app => app.ref !== decisionReference)
+                request.session.data[versionKey]['completed-applications'].push(decidedApp)
+                request.session.data[versionKey]['assigned-applications'] = request.session.data[versionKey]['assigned-applications'].filter(app => app.ref !== decisionReference)
             }
         }
     }
 
-    response.redirect("/v6-v5/confirmation-screen")
+    response.redirect(basePath + "/confirmation-screen")
 });
 
 router.post('/check-answers-submit', function(request, response) {
-    var overallDecision = request.session.data['v6-v5']['overall-decision']
-    var decisionReference = request.session.data['v6-v5']['decision-reference']
+    var overallDecision = request.session.data[versionKey]['overall-decision']
+    var decisionReference = request.session.data[versionKey]['decision-reference']
 
     if (overallDecision == "refuse") {
-        response.redirect("/v6-v5/overall-decision-error")
+        response.redirect(basePath + "/overall-decision-error")
     } else {
       // Store the decision on the application
       var application = null
 
       // Search for application in assigned or open applications
-      if (request.session.data['v6-v5']['assigned-applications']) {
-          application = request.session.data['v6-v5']['assigned-applications'].find(app => app.ref === decisionReference)
+      if (request.session.data[versionKey]['assigned-applications']) {
+          application = request.session.data[versionKey]['assigned-applications'].find(app => app.ref === decisionReference)
       }
-      if (!application && request.session.data['v6-v5']['open-applications']) {
-          application = request.session.data['v6-v5']['open-applications'].find(app => app.ref === decisionReference)
+      if (!application && request.session.data[versionKey]['open-applications']) {
+          application = request.session.data[versionKey]['open-applications'].find(app => app.ref === decisionReference)
       }
 
       if (application) {
           // Initialize decision store if needed
-          if (!request.session.data['v6-v5']['decision-store']) {
-              request.session.data['v6-v5']['decision-store'] = {};
+          if (!request.session.data[versionKey]['decision-store']) {
+              request.session.data[versionKey]['decision-store'] = {};
           }
 
           // Update application with decision
           application.status = 'Granted'
           application.decisionDate = '27 Jun 2026'
           application.decisionType = 'Grant'
-          application.certDate = request.session.data['v6-v5']['cert-date-display']
+          application.certDate = request.session.data[versionKey]['cert-date-display']
 
           // Save decision to persistent store
-          request.session.data['v6-v5']['decision-store'][decisionReference] = {
+          request.session.data[versionKey]['decision-store'][decisionReference] = {
               status: 'Granted',
               decisionDate: '27 Jun 2026',
               decisionType: 'Grant',
-              certDate: request.session.data['v6-v5']['cert-date-display']
+              certDate: request.session.data[versionKey]['cert-date-display']
           };
 
           // Add to application history
-          if (!request.session.data['v6-v5']['app-history']) {
-              request.session.data['v6-v5']['app-history'] = {}
+          if (!request.session.data[versionKey]['app-history']) {
+              request.session.data[versionKey]['app-history'] = {}
           }
-          if (!request.session.data['v6-v5']['app-history'][decisionReference]) {
-              request.session.data['v6-v5']['app-history'][decisionReference] = []
+          if (!request.session.data[versionKey]['app-history'][decisionReference]) {
+              request.session.data[versionKey]['app-history'][decisionReference] = []
           }
 
           // Generate current timestamp
@@ -399,9 +462,9 @@ router.post('/check-answers-submit', function(request, response) {
           const timeStr = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
           const datetime = dateStr + ' ' + timeStr;
           const caseworker = application.caseworker || 'Mo Bradshaw';
-          const certDate = request.session.data['v6-v5']['cert-date-display'] || '';
+          const certDate = request.session.data[versionKey]['cert-date-display'] || '';
 
-          request.session.data['v6-v5']['app-history'][decisionReference].push({
+          request.session.data[versionKey]['app-history'][decisionReference].push({
               timestamp: datetime,
               action: 'Initial application granted',
               caseworker: caseworker,
@@ -409,23 +472,23 @@ router.post('/check-answers-submit', function(request, response) {
                 From: 'In progress',
                 To: 'Granted'
               },
-              versionLink: '/v6-v5/application/' + decisionReference
+              versionLink: basePath + '/application/' + decisionReference
           })
 
           // Move application from assigned to completed (decided) list
-          if (request.session.data['v6-v5']['assigned-applications']) {
-              const decidedApp = request.session.data['v6-v5']['assigned-applications'].find(app => app.ref === decisionReference)
+          if (request.session.data[versionKey]['assigned-applications']) {
+              const decidedApp = request.session.data[versionKey]['assigned-applications'].find(app => app.ref === decisionReference)
               if (decidedApp) {
-                  if (!request.session.data['v6-v5']['completed-applications']) {
-                      request.session.data['v6-v5']['completed-applications'] = []
+                  if (!request.session.data[versionKey]['completed-applications']) {
+                      request.session.data[versionKey]['completed-applications'] = []
                   }
-                  request.session.data['v6-v5']['completed-applications'].push(decidedApp)
-                  request.session.data['v6-v5']['assigned-applications'] = request.session.data['v6-v5']['assigned-applications'].filter(app => app.ref !== decisionReference)
+                  request.session.data[versionKey]['completed-applications'].push(decidedApp)
+                  request.session.data[versionKey]['assigned-applications'] = request.session.data[versionKey]['assigned-applications'].filter(app => app.ref !== decisionReference)
               }
           }
       }
 
-      response.redirect("/v6-v5/confirmation-screen")
+      response.redirect(basePath + "/confirmation-screen")
     }
 });
 
@@ -447,9 +510,9 @@ const mockResults = [
 ];
 
 router.get('/grant-certificate-date', function(req, res) {
-  const decisionReference = req.session.data['v6-v5']['decision-reference'] || 'L-12Z-13P';
-  const errors = req.session.data['v6-v5']['grant-certificate-date-errors'] || null;
-  delete req.session.data['v6-v5']['grant-certificate-date-errors'];
+  const decisionReference = req.session.data[versionKey]['decision-reference'] || 'L-12Z-13P';
+  const errors = req.session.data[versionKey]['grant-certificate-date-errors'] || null;
+  delete req.session.data[versionKey]['grant-certificate-date-errors'];
 
   res.render('v6-v5/grant-certificate-date.html', {
     pageTitle: 'Make a decision',
@@ -459,9 +522,9 @@ router.get('/grant-certificate-date', function(req, res) {
 });
 
 router.get('/refuse-reason', function(req, res) {
-  const decisionReference = req.session.data['v6-v5']['decision-reference'] || 'L-12Z-13P';
-  const errors = req.session.data['v6-v5']['refuse-reason-errors'] || null;
-  delete req.session.data['v6-v5']['refuse-reason-errors'];
+  const decisionReference = req.session.data[versionKey]['decision-reference'] || 'L-12Z-13P';
+  const errors = req.session.data[versionKey]['refuse-reason-errors'] || null;
+  delete req.session.data[versionKey]['refuse-reason-errors'];
 
   res.render('v6-v5/refuse-reason.html', {
     pageTitle: 'Make a decision',
@@ -471,18 +534,18 @@ router.get('/refuse-reason', function(req, res) {
 });
 
 router.get('/check-answers', function(req, res) {
-  const decisionReference = req.session.data['v6-v5']['decision-reference'] || 'L-12Z-13P';
+  const decisionReference = req.session.data[versionKey]['decision-reference'] || 'L-12Z-13P';
   res.render('v6-v5/check-answers.html', {
     pageTitle: 'Check your answers',
     decisionReference: decisionReference,
-    data: req.session.data['v6-v5']
+    data: req.session.data[versionKey]
   });
 });
 
 router.get('/overall-decision', function(req, res) {
-  const decisionReference = req.session.data['v6-v5']['decision-reference'] || 'L-12Z-13P';
-  const errors = req.session.data['v6-v5']['overall-decision-errors'] || null;
-  delete req.session.data['v6-v5']['overall-decision-errors'];
+  const decisionReference = req.session.data[versionKey]['decision-reference'] || 'L-12Z-13P';
+  const errors = req.session.data[versionKey]['overall-decision-errors'] || null;
+  delete req.session.data[versionKey]['overall-decision-errors'];
 
   res.render('v6-v5/overall-decision.html', {
     pageTitle: 'Make a decision',
@@ -492,12 +555,12 @@ router.get('/overall-decision', function(req, res) {
 });
 
 router.get('/confirmation-screen', function(req, res) {
-  const decisionReference = req.session.data['v6-v5']['decision-reference'] || 'L-12Z-13P';
+  const decisionReference = req.session.data[versionKey]['decision-reference'] || 'L-12Z-13P';
   res.render('v6-v5/confirmation-screen.html', { pageTitle: 'Confirmation', decisionReference: decisionReference });
 });
 
 router.get('/overall-decision-error', function(req, res) {
-  const decisionReference = req.session.data['v6-v5']['decision-reference'] || 'L-12Z-13P';
+  const decisionReference = req.session.data[versionKey]['decision-reference'] || 'L-12Z-13P';
   res.render('v6-v5/overall-decision-error.html', { pageTitle: 'Error', decisionReference: decisionReference });
 });
 
@@ -507,8 +570,8 @@ router.all('/password-submit', function(req, res) {
 });
 
 router.get('/sign-out', function(req, res) {
-  if (req.session.data['v6-v5']) {
-    delete req.session.data['v6-v5']['v6-authenticated'];
+  if (req.session.data[versionKey]) {
+    delete req.session.data[versionKey]['v6-authenticated'];
   }
   delete req.session.data['v6-authenticated'];
   res.clearCookie('authentication', { path: '/' });
@@ -516,22 +579,22 @@ router.get('/sign-out', function(req, res) {
 });
 
 function initializeAppHistory(req, ref) {
-  if (!req.session.data['v6-v5']['app-history']) {
-    req.session.data['v6-v5']['app-history'] = {};
+  if (!req.session.data[versionKey]['app-history']) {
+    req.session.data[versionKey]['app-history'] = {};
   }
 
-  if (!req.session.data['v6-v5']['app-history'][ref]) {
-    req.session.data['v6-v5']['app-history'][ref] = [];
+  if (!req.session.data[versionKey]['app-history'][ref]) {
+    req.session.data[versionKey]['app-history'][ref] = [];
   }
 }
 
 function addHistoryEvent(req, ref, action, caseworker, details = null, changes = null) {
-  if (!req.session.data['v6-v5']['app-history']) {
-    req.session.data['v6-v5']['app-history'] = {};
+  if (!req.session.data[versionKey]['app-history']) {
+    req.session.data[versionKey]['app-history'] = {};
   }
 
-  if (!req.session.data['v6-v5']['app-history'][ref]) {
-    req.session.data['v6-v5']['app-history'][ref] = [];
+  if (!req.session.data[versionKey]['app-history'][ref]) {
+    req.session.data[versionKey]['app-history'][ref] = [];
   }
 
   const now = new Date();
@@ -544,7 +607,7 @@ function addHistoryEvent(req, ref, action, caseworker, details = null, changes =
     minute: '2-digit'
   });
 
-  req.session.data['v6-v5']['app-history'][ref].push({
+  req.session.data[versionKey]['app-history'][ref].push({
     timestamp: timestamp,
     action: action,
     caseworker: caseworker,
@@ -556,16 +619,17 @@ function addHistoryEvent(req, ref, action, caseworker, details = null, changes =
 function recordApplicationReceived(req, application) {
   if (!application || application.isRedetermination) return;
   initializeAppHistory(req, application.ref);
-  const history = req.session.data['v6-v5']['app-history'][application.ref];
-  if (!history.some(event => event.action === 'Initial application received')) {
-    addHistoryEvent(req, application.ref, 'Initial application received', 'N/A');
+  const history = req.session.data[versionKey]['app-history'][application.ref];
+  const action = application.isPriorAuthorityReview ? 'Prior authority review received' : 'Initial application received';
+  if (!history.some(event => event.action === action)) {
+    addHistoryEvent(req, application.ref, action, 'N/A');
   }
 }
 
 function recordRedeterminationSubmitted(req, application) {
   if (!application || !application.isRedetermination) return;
   initializeAppHistory(req, application.ref);
-  const history = req.session.data['v6-v5']['app-history'][application.ref];
+  const history = req.session.data[versionKey]['app-history'][application.ref];
   if (application.groupedRedeterminationFlow) {
     const groupedRequests = getRedeterminationsForReference(req, application.ref)
       .filter(request => request.groupedRedeterminationFlow);
@@ -595,7 +659,7 @@ function recordRedeterminationSubmitted(req, application) {
 
 
 function ensureGeneratedRedeterminationHistory(req, reference) {
-  const sessionData = req.session.data['v6-v5'];
+  const sessionData = req.session.data[versionKey];
   const seeded = sessionData['generated-redetermination-history'] || (sessionData['generated-redetermination-history'] = {});
   const requests = getRedeterminationsForReference(req, reference).filter(request => request.groupedRedeterminationFlow);
   if (!requests.length) return;
@@ -643,16 +707,16 @@ function ensureGeneratedRedeterminationHistory(req, reference) {
 
 function hasGrantedInitialApplication(req, reference) {
   const applications = [
-    ...(req.session.data['v6-v5']['completed-applications'] || []),
-    ...(req.session.data['v6-v5']['assigned-applications'] || []),
-    ...(req.session.data['v6-v5']['open-applications-all'] || []),
-    ...(req.session.data['v6-v5']['open-applications'] || [])
+    ...(req.session.data[versionKey]['completed-applications'] || []),
+    ...(req.session.data[versionKey]['assigned-applications'] || []),
+    ...(req.session.data[versionKey]['open-applications-all'] || []),
+    ...(req.session.data[versionKey]['open-applications'] || [])
   ];
   const initialApplication = applications.find(application =>
     application.ref === reference && !application.isPriorAuthority && !application.isRedetermination
   );
   if (!initialApplication) return false;
-  const storedDecision = req.session.data['v6-v5']['decision-store'] && req.session.data['v6-v5']['decision-store'][reference];
+  const storedDecision = req.session.data[versionKey]['decision-store'] && req.session.data[versionKey]['decision-store'][reference];
   return (storedDecision && storedDecision.status === 'Granted') || initialApplication.status === 'Granted' || initialApplication.decisionType === 'Grant';
 }
 
@@ -1166,12 +1230,12 @@ function ensureDefaultDemoRedetermination(sessionData) {
 }
 
 function ensureRedeterminationScenarioVariety(req) {
-  ensureTestingScenarios(req.session.data['v6-v5']);
+  ensureTestingScenarios(req.session.data[versionKey]);
   ensureRedeterminationRequestIds(req);
-  const openApplications = req.session.data['v6-v5']['open-applications-all'] || [];
-  const assignedApplications = req.session.data['v6-v5']['assigned-applications'] || [];
-  const completedApplications = req.session.data['v6-v5']['completed-applications'] || (req.session.data['v6-v5']['completed-applications'] = []);
-  const decisionStore = req.session.data['v6-v5']['redetermination-decision-store'] || {};
+  const openApplications = req.session.data[versionKey]['open-applications-all'] || [];
+  const assignedApplications = req.session.data[versionKey]['assigned-applications'] || [];
+  const completedApplications = req.session.data[versionKey]['completed-applications'] || (req.session.data[versionKey]['completed-applications'] = []);
+  const decisionStore = req.session.data[versionKey]['redetermination-decision-store'] || {};
   const uniqueReferences = [...new Set(openApplications.filter(app => app.isRedetermination).map(app => app.ref))];
 
   uniqueReferences.forEach((reference, scenarioIndex) => {
@@ -1246,7 +1310,7 @@ function ensureRedeterminationScenarioVariety(req) {
 }
 
 function ensureGroupedRedeterminationExamples(req) {
-  const data = req.session.data['v6-v5'];
+  const data = req.session.data[versionKey];
   const collections = ['open-applications-all', 'open-applications', 'assigned-applications', 'completed-applications'];
   const applications = collections.flatMap(key => data[key] || []);
   const activeReferences = new Set(applications.filter(app => app.groupedRedeterminationFlow
@@ -1255,7 +1319,7 @@ function ensureGroupedRedeterminationExamples(req) {
   data['open-applications-all'] = data['open-applications-all'] || [];
   data['completed-applications'] = data['completed-applications'] || [];
 
-  while (activeReferences.size < 8) {
+  while (activeReferences.size < (includePriorAuthorityReview ? 12 : 8)) {
     const mock = generateMockApplications(3);
     const scenarioIndex = data['redetermination-replacement-index'] || 0;
     const reference = mock.completed[scenarioIndex % 3].ref;
@@ -1279,7 +1343,7 @@ function ensureGroupedRedeterminationExamples(req) {
 }
 
 function ensureOtherApplicationExamples(req) {
-  const data = req.session.data['v6-v5'];
+  const data = req.session.data[versionKey];
   const applications = ['open-applications-all', 'assigned-applications', 'completed-applications']
     .flatMap(key => data[key] || []);
   const usedReferences = new Set(applications.map(application => application.ref));
@@ -1289,7 +1353,7 @@ function ensureOtherApplicationExamples(req) {
     const activeReferences = new Set(applications.filter(application => application.comparisonExampleType === exampleType
       && !['Granted', 'Refused'].includes(decisionStore[application.ref]?.status || application.status))
       .map(application => application.ref));
-    while (activeReferences.size < 2) {
+    while (activeReferences.size < (includePriorAuthorityReview ? 5 : 2)) {
       let reference;
       do {
         reference = generateRandomRef();
@@ -1310,7 +1374,7 @@ function ensureOtherApplicationExamples(req) {
         comparisonExampleType: exampleType
       };
       if (application.isPriorAuthority) {
-        const priorAuthorityType = activeReferences.size === 0 ? 'Expert - Psychiatrist' : 'Expert - Physiotherapist';
+        const priorAuthorityType = activeReferences.size % 2 === 0 ? 'Expert - Psychiatrist' : 'Expert - Physiotherapist';
         const profile = pickExpertProfile(priorAuthorityType);
         Object.assign(application, {
           priorAuthorityType,
@@ -1439,7 +1503,7 @@ function assignLinkedCaseMetadata(openApplications) {
     const app = openApplications[i];
     if (!app || !app.ref) continue;
 
-    if (app.isRedetermination) {
+    if (app.isRedetermination || app.isPriorAuthorityReview) {
       delete app.linkedCaseGroupId;
       delete app.linkedCaseCount;
       delete app.linkedCaseRole;
@@ -1575,6 +1639,7 @@ function assignLinkedCaseMetadata(openApplications) {
 }
 
 function applicationVariantKey(app) {
+  if (app.isPriorAuthorityReview) return `${app.ref}|prior-authority-review`;
   if (app.isPriorAuthority) return `${app.ref}|prior-authority`;
   if (app.isRedetermination) return `${app.ref}|redetermination|${app.redeterminationId || app.redeterminationOrder || 0}`;
   return `${app.ref}|initial`;
@@ -1582,22 +1647,22 @@ function applicationVariantKey(app) {
 
 function ensureRedeterminationRequestIds(req) {
   const collections = [
-    req.session.data['v6-v5']['open-applications-all'] || [],
-    req.session.data['v6-v5']['open-applications'] || [],
-    req.session.data['v6-v5']['assigned-applications'] || [],
-    req.session.data['v6-v5']['completed-applications'] || []
+    req.session.data[versionKey]['open-applications-all'] || [],
+    req.session.data[versionKey]['open-applications'] || [],
+    req.session.data[versionKey]['assigned-applications'] || [],
+    req.session.data[versionKey]['completed-applications'] || []
   ];
   const requestBySignature = new Map();
   const nextOrderByReference = new Map();
   const usedOrdersByReference = new Map();
-  const requestTypes = req.session.data['v6-v5']['mock-request-types']
-    || (req.session.data['v6-v5']['mock-request-types'] = {});
+  const requestTypes = req.session.data[versionKey]['mock-request-types']
+    || (req.session.data[versionKey]['mock-request-types'] = {});
   for (const reference of Object.keys(requestTypes)) {
     if (requestTypes[reference] === 'Increase scope limitations') requestTypes[reference] = 'Increase scope limitation';
   }
-  const assignedReferences = new Set((req.session.data['v6-v5']['assigned-applications'] || []).map(application => application.ref));
-  const decidedReferences = new Set(Object.keys(req.session.data['v6-v5']['redetermination-decision-store'] || {}).map(key => key.split('|')[0]));
-  const availableReferences = [...new Set((req.session.data['v6-v5']['open-applications-all'] || [])
+  const assignedReferences = new Set((req.session.data[versionKey]['assigned-applications'] || []).map(application => application.ref));
+  const decidedReferences = new Set(Object.keys(req.session.data[versionKey]['redetermination-decision-store'] || {}).map(key => key.split('|')[0]));
+  const availableReferences = [...new Set((req.session.data[versionKey]['open-applications-all'] || [])
     .filter(application => application.isRedetermination && application.ref !== 'L-12Z-13P'
       && !testingScenarioReferences.includes(application.ref)
       && !assignedReferences.has(application.ref) && !decidedReferences.has(application.ref))
@@ -1651,105 +1716,31 @@ function ensureRedeterminationRequestIds(req) {
 
 function getRedeterminationsForReference(req, reference) {
   ensureRedeterminationRequestIds(req);
-  const collections = [
-    req.session.data['v6-v5']['open-applications-all'] || [],
-    req.session.data['v6-v5']['open-applications'] || [],
-    req.session.data['v6-v5']['assigned-applications'] || [],
-    req.session.data['v6-v5']['completed-applications'] || []
-  ];
-  const requestsById = new Map();
-  collections.flat().forEach(application => {
-    if (application.ref === reference && application.isRedetermination) {
-      requestsById.set(application.redeterminationId, application);
-    }
-  });
-
-  const assignedRequestIds = new Set((req.session.data['v6-v5']['assigned-applications'] || [])
-    .filter(application => application.ref === reference && application.isRedetermination)
-    .map(application => application.redeterminationId));
-  const decisionStore = req.session.data['v6-v5']['redetermination-decision-store'] || {};
-
-  return Array.from(requestsById.values())
-    .filter(application => !decisionStore[reference + '|' + application.redeterminationOrder]?.replacedByNewProceedings)
-    .sort((left, right) => left.redeterminationOrder - right.redeterminationOrder)
-    .map(application => {
-      const index = application.redeterminationOrder;
-      const storedDecision = decisionStore[reference + '|' + index];
-      const status = (storedDecision && storedDecision.status)
-        || (['Granted', 'Refused'].includes(application.status) ? application.status : null)
-        || (assignedRequestIds.has(application.redeterminationId) ? 'In progress' : 'Submitted');
-      return {
-        ...application,
-        ...(application.groupedRedeterminationFlow && storedDecision ? {
-          redeterminationProceeding: storedDecision.redeterminationProceeding,
-          redeterminationClientRole: storedDecision.redeterminationClientRole,
-          newProceedingDetails: storedDecision.newProceedingDetails
-        } : {}),
-        index,
-        status,
-        statusClass: status === 'Granted'
-          ? 'govuk-tag--green'
-          : status === 'Refused'
-            ? 'govuk-tag--red'
-            : status === 'In progress'
-              ? 'govuk-tag--light-blue'
-              : 'govuk-tag--pink'
-      };
-    });
+  return getRedeterminationsFromData(req.session.data[versionKey], reference);
 }
 
 function removeResolvedRedeterminationGroupFromList(req, reference) {
   const redeterminations = getRedeterminationsForReference(req, reference);
   if (redeterminations.length === 0 || redeterminations.some(request => !['Granted', 'Refused'].includes(request.status))) return;
 
-  const assignedApplications = req.session.data['v6-v5']['assigned-applications'] || [];
+  const assignedApplications = req.session.data[versionKey]['assigned-applications'] || [];
   const resolvedAssignedRequests = assignedApplications.filter(application => application.ref === reference && application.isRedetermination);
   if (resolvedAssignedRequests.length === 0) return;
 
-  if (!req.session.data['v6-v5']['completed-applications']) req.session.data['v6-v5']['completed-applications'] = [];
-  const completedRequestIds = new Set(req.session.data['v6-v5']['completed-applications']
+  if (!req.session.data[versionKey]['completed-applications']) req.session.data[versionKey]['completed-applications'] = [];
+  const completedRequestIds = new Set(req.session.data[versionKey]['completed-applications']
     .filter(application => application.isRedetermination)
     .map(application => application.redeterminationId));
   resolvedAssignedRequests.forEach(application => {
     if (!completedRequestIds.has(application.redeterminationId)) {
-      req.session.data['v6-v5']['completed-applications'].push({ ...application });
+      req.session.data[versionKey]['completed-applications'].push({ ...application });
     }
   });
-  req.session.data['v6-v5']['assigned-applications'] = assignedApplications.filter(application => !(application.ref === reference && application.isRedetermination));
-}
-
-function groupRedeterminationApplications(applications) {
-  const rows = [];
-  const groupsByReference = new Map();
-
-  applications.forEach(application => {
-    if (!application.isRedetermination) {
-      rows.push(application);
-      return;
-    }
-
-    let group = groupsByReference.get(application.ref);
-    if (!group) {
-      group = { ...application, redeterminations: [], redeterminationRequestCount: 0 };
-      groupsByReference.set(application.ref, group);
-      rows.push(group);
-    }
-    group.redeterminations.push(application);
-    group.redeterminationRequestCount += 1;
-    group.redeterminationOrder = Math.min(group.redeterminationOrder, application.redeterminationOrder);
-  });
-
-  groupsByReference.forEach(group => {
-    group.redeterminations.sort((left, right) => left.redeterminationOrder - right.redeterminationOrder);
-    const pendingRequest = group.redeterminations.find(request => !['Granted', 'Refused'].includes(request.status));
-    if (pendingRequest) group.redeterminationOrder = pendingRequest.redeterminationOrder;
-  });
-
-  return rows;
+  req.session.data[versionKey]['assigned-applications'] = assignedApplications.filter(application => !(application.ref === reference && application.isRedetermination));
 }
 
 function groupAssignedRedeterminations(req, applications) {
-  const decisionStore = req.session.data['v6-v5']['redetermination-decision-store'] || {};
+  const decisionStore = req.session.data[versionKey]['redetermination-decision-store'] || {};
   applications.forEach(application => {
     if (!application.isRedetermination) return;
     const storedDecision = decisionStore[application.ref + '|' + application.redeterminationOrder];
@@ -1800,56 +1791,58 @@ function generateReplacementOpenApplication(preferredType, existingVariantKeys =
 }
 
 router.get('/open-applications', function(req, res) {
-  resetCompletedLouiseScenario(req.session.data['v6-v5']);
-  if (!req.session.data['v6-v5']['assigned-applications']) {
-    req.session.data['v6-v5']['assigned-applications'] = [];
+  resetCompletedLouiseScenario(req.session.data[versionKey]);
+  if (!req.session.data[versionKey]['assigned-applications']) {
+    req.session.data[versionKey]['assigned-applications'] = [];
   }
 
   // Keep a stable open-applications source for the session so references remain searchable.
-  if (!req.session.data['v6-v5']['open-applications-all'] || !req.session.data['v6-v5']['open-applications-all'].some(app => app.isRedetermination)) {
+  if (!req.session.data[versionKey]['open-applications-all'] || !req.session.data[versionKey]['open-applications-all'].some(app => app.isRedetermination)) {
     const mockData = generateMockApplications(8);
-    req.session.data['v6-v5']['open-applications-all'] = mockData.open;
-    const generatedLinkedCases = assignLinkedCaseMetadata(req.session.data['v6-v5']['open-applications-all']);
-    req.session.data['v6-v5']['linked-cases-by-reference-v4'] = {
-      ...(req.session.data['v6-v5']['linked-cases-by-reference-v4'] || {}),
+    const reviews = (req.session.data[versionKey]['open-applications-all'] || []).filter(application => application.isPriorAuthorityReview);
+    req.session.data[versionKey]['open-applications-all'] = [...mockData.open, ...reviews];
+    const generatedLinkedCases = assignLinkedCaseMetadata(req.session.data[versionKey]['open-applications-all']);
+    req.session.data[versionKey]['linked-cases-by-reference-v4'] = {
+      ...(req.session.data[versionKey]['linked-cases-by-reference-v4'] || {}),
       ...generatedLinkedCases
     };
-    req.session.data['v6-v5']['open-applications'] = null; // reset derived copy
+    req.session.data[versionKey]['open-applications'] = null; // reset derived copy
     // Seed completed-applications with the granted initial apps linked to PA requests
-    if (!req.session.data['v6-v5']['completed-applications']) {
-      req.session.data['v6-v5']['completed-applications'] = [];
+    if (!req.session.data[versionKey]['completed-applications']) {
+      req.session.data[versionKey]['completed-applications'] = [];
     }
     // Remove any previously seeded mock completed entries and re-add fresh ones
-    req.session.data['v6-v5']['completed-applications'] = req.session.data['v6-v5']['completed-applications']
+    req.session.data[versionKey]['completed-applications'] = req.session.data[versionKey]['completed-applications']
       .filter(a => a._mockGenerated !== true);
     mockData.completed.forEach(a => {
       a._mockGenerated = true;
-      req.session.data['v6-v5']['completed-applications'].push(a);
+      req.session.data[versionKey]['completed-applications'].push(a);
     });
   }
   ensureRedeterminationScenarioVariety(req);
-  ensureGroupedRedeterminationExamples(req);
+  if (isStandalonePrototype) ensureGroupedRedeterminationExamples(req);
   ensureOtherApplicationExamples(req);
   ensureRedeterminationRequestIds(req);
-  [...(req.session.data['v6-v5']['open-applications-all'] || []), ...(req.session.data['v6-v5']['completed-applications'] || [])]
+  [...(req.session.data[versionKey]['open-applications-all'] || []), ...(req.session.data[versionKey]['completed-applications'] || [])]
     .forEach(application => {
       recordApplicationReceived(req, application);
       recordRedeterminationSubmitted(req, application);
     });
-  [...new Set((req.session.data['v6-v5']['open-applications-all'] || [])
+  [...new Set((req.session.data[versionKey]['open-applications-all'] || [])
     .filter(application => application.groupedRedeterminationFlow)
     .map(application => application.ref))]
     .forEach(reference => ensureGeneratedRedeterminationHistory(req, reference));
-  const priorAuthorityReferences = [...new Set((req.session.data['v6-v5']['open-applications-all'] || [])
+  const priorAuthorityReferences = [...new Set((req.session.data[versionKey]['open-applications-all'] || [])
     .filter(application => application.isPriorAuthority)
     .map(application => application.ref))];
-  const retainedPriorAuthorityReferences = new Set(priorAuthorityReferences.slice(0, 2));
-  req.session.data['v6-v5']['open-applications-all'] = (req.session.data['v6-v5']['open-applications-all'] || [])
+  const retainedPriorAuthorityReferences = new Set(priorAuthorityReferences.slice(0, includePriorAuthorityReview ? 5 : 2));
+  req.session.data[versionKey]['open-applications-all'] = (req.session.data[versionKey]['open-applications-all'] || [])
     .filter(application => !application.isPriorAuthority || retainedPriorAuthorityReferences.has(application.ref));
-  let applications = [...req.session.data['v6-v5']['open-applications-all']];
+  if (includePriorAuthorityReview) ensureOpenPriorAuthorityReviews(req.session.data[versionKey], generateRandomRef);
+  let applications = [...req.session.data[versionKey]['open-applications-all']];
 
-  const decisionStore = req.session.data['v6-v5']['decision-store'] || {};
-  const redeterminationDecisionStore = req.session.data['v6-v5']['redetermination-decision-store'] || {};
+  const decisionStore = req.session.data[versionKey]['decision-store'] || {};
+  const redeterminationDecisionStore = req.session.data[versionKey]['redetermination-decision-store'] || {};
   applications = applications.filter(app => {
     if (app.isRedetermination) {
       const storedDecision = redeterminationDecisionStore[app.ref + '|' + app.redeterminationOrder];
@@ -1863,18 +1856,18 @@ router.get('/open-applications', function(req, res) {
   });
 
   // Remove applications already in a caseworker's list from open applications.
-  const assignedKeys = new Set((req.session.data['v6-v5']['assigned-applications'] || []).map(applicationVariantKey));
+  const assignedKeys = new Set((req.session.data[versionKey]['assigned-applications'] || []).map(applicationVariantKey));
   applications = applications.filter(app => !assignedKeys.has(applicationVariantKey(app)));
   const generatedLinkedCases = assignLinkedCaseMetadata(applications);
-  req.session.data['v6-v5']['linked-cases-by-reference-v4'] = {
-    ...(req.session.data['v6-v5']['linked-cases-by-reference-v4'] || {}),
+  req.session.data[versionKey]['linked-cases-by-reference-v4'] = {
+    ...(req.session.data[versionKey]['linked-cases-by-reference-v4'] || {}),
     ...generatedLinkedCases
   };
 
   // Restore any stored decisions from decision-store
-  if (req.session.data['v6-v5']['decision-store']) {
+  if (req.session.data[versionKey]['decision-store']) {
     applications.forEach(app => {
-      restoreDecisionData(app, req.session.data['v6-v5']['decision-store']);
+      restoreDecisionData(app, req.session.data[versionKey]['decision-store']);
     });
   }
 
@@ -1896,7 +1889,8 @@ router.get('/open-applications', function(req, res) {
     if (selectedTypes.length > 0) {
       filteredApps = filteredApps.filter(app => {
         for (let type of selectedTypes) {
-          if (type === 'initial' && !app.isPriorAuthority && !app.isRedetermination) return true;
+          if (type === 'initial' && !app.isPriorAuthority && !app.isRedetermination && !app.isPriorAuthorityReview) return true;
+          if (type === 'prior-authority-review' && app.isPriorAuthorityReview) return true;
           if (type === 'prior' && app.isPriorAuthority) return true;
           if (type === 'add-proceedings' && app.isRedetermination && app.redeterminationType === 'Add proceedings') return true;
           if (type === 'increase-cost-limit' && app.redeterminationType === 'Increase cost limit') return true;
@@ -1938,7 +1932,7 @@ router.get('/open-applications', function(req, res) {
 
     if (selectedCategories.length > 0) {
       filteredApps = filteredApps.filter(app => {
-        if (!app.isPriorAuthority) return true; // Pass through non-prior-authority apps
+        if (!app.isPriorAuthority && !app.isPriorAuthorityReview) return true; // Pass through non-prior-authority apps
 
         for (let cat of selectedCategories) {
           if (cat === 'expert' && app.priorAuthorityType && app.priorAuthorityType.includes('Expert')) return true;
@@ -1957,31 +1951,32 @@ router.get('/open-applications', function(req, res) {
   filteredApps = sortApplicationsBySubmittedDate(filteredApps);
 
   // Keep full, unfiltered open applications in session for routes like search and add-by-reference.
-  req.session.data['v6-v5']['open-applications'] = applications;
+  req.session.data[versionKey]['open-applications'] = applications;
 
   res.render('v6-v5/open-applications.njk', {
     pageTitle: 'Open applications',
     applications: filteredApps,
+    selectedApplicationTypes: [].concat(req.query.applicationType || []),
     query: req.query
   });
 });
 
 // Isolated reassignment prototype flow (uses auto-stored form data)
 router.get('/your-list', function(req, res) {
-  if (!req.session.data['v6-v5']['assigned-applications']) {
-    req.session.data['v6-v5']['assigned-applications'] = [];
+  if (!req.session.data[versionKey]['assigned-applications']) {
+    req.session.data[versionKey]['assigned-applications'] = [];
   }
 
-  const reassigned = req.session.data['v6-v5']['reassigned'];
-  const reassignedTo = req.session.data['v6-v5']['reassign-to'];
-  const reassignedCaseCount = Number(req.session.data['v6-v5']['reassigned-case-count'] || 0);
-  req.session.data['v6-v5']['reassigned'] = null;
-  req.session.data['v6-v5']['reassign-to'] = null;
-  req.session.data['v6-v5']['reassigned-case-count'] = null;
+  const reassigned = req.session.data[versionKey]['reassigned'];
+  const reassignedTo = req.session.data[versionKey]['reassign-to'];
+  const reassignedCaseCount = Number(req.session.data[versionKey]['reassigned-case-count'] || 0);
+  req.session.data[versionKey]['reassigned'] = null;
+  req.session.data[versionKey]['reassign-to'] = null;
+  req.session.data[versionKey]['reassigned-case-count'] = null;
 
   res.render('v6-v5/your-list.html', {
     pageTitle: 'Your list',
-    applications: req.session.data['v6-v5']['assigned-applications'],
+    applications: req.session.data[versionKey]['assigned-applications'],
     reassigned: reassigned,
     reassignedTo: reassignedTo,
     reassignedCaseCount: reassignedCaseCount
@@ -1989,32 +1984,32 @@ router.get('/your-list', function(req, res) {
 });
 
 router.get('/reassign', function(req, res) {
-  const ref = req.query.reference || req.session.data['v6-v5']['reassign-reference'] || null;
+  const ref = req.query.reference || req.session.data[versionKey]['reassign-reference'] || null;
   const queryIsPriorAuthority = req.query.isPriorAuthority;
   const requestedIsPriorAuthority = queryIsPriorAuthority === 'true';
   const hasVariantQuery = typeof queryIsPriorAuthority !== 'undefined';
   if (req.query.reference) {
-    req.session.data['v6-v5']['reassign-reference'] = req.query.reference;
+    req.session.data[versionKey]['reassign-reference'] = req.query.reference;
   }
   if (hasVariantQuery) {
-    req.session.data['v6-v5']['reassign-is-prior-authority'] = requestedIsPriorAuthority;
+    req.session.data[versionKey]['reassign-is-prior-authority'] = requestedIsPriorAuthority;
   }
 
   let application = null;
-  if (ref && req.session.data['v6-v5']['assigned-applications']) {
+  if (ref && req.session.data[versionKey]['assigned-applications']) {
     if (hasVariantQuery) {
-      application = req.session.data['v6-v5']['assigned-applications'].find(app => app.ref === ref && Boolean(app.isPriorAuthority) === requestedIsPriorAuthority) || null;
+      application = req.session.data[versionKey]['assigned-applications'].find(app => app.ref === ref && Boolean(app.isPriorAuthority) === requestedIsPriorAuthority) || null;
     }
-    if (!application && typeof req.session.data['v6-v5']['reassign-is-prior-authority'] !== 'undefined') {
-      application = req.session.data['v6-v5']['assigned-applications'].find(app => app.ref === ref && Boolean(app.isPriorAuthority) === Boolean(req.session.data['v6-v5']['reassign-is-prior-authority'])) || null;
+    if (!application && typeof req.session.data[versionKey]['reassign-is-prior-authority'] !== 'undefined') {
+      application = req.session.data[versionKey]['assigned-applications'].find(app => app.ref === ref && Boolean(app.isPriorAuthority) === Boolean(req.session.data[versionKey]['reassign-is-prior-authority'])) || null;
     }
     if (!application) {
-      application = req.session.data['v6-v5']['assigned-applications'].find(app => app.ref === ref) || null;
+      application = req.session.data[versionKey]['assigned-applications'].find(app => app.ref === ref) || null;
     }
   }
 
   const isPriorAuthority = application ? Boolean(application.isPriorAuthority) : requestedIsPriorAuthority;
-  req.session.data['v6-v5']['reassign-is-prior-authority'] = isPriorAuthority;
+  req.session.data[versionKey]['reassign-is-prior-authority'] = isPriorAuthority;
 
   res.render('v6-v5/reassign.html', {
     pageTitle: 'Select who you want to reassign this case to',
@@ -2026,23 +2021,23 @@ router.get('/reassign', function(req, res) {
 
 router.post('/confirm-reassign', function(req, res) {
   if (req.body.reference) {
-    req.session.data['v6-v5']['reassign-reference'] = req.body.reference;
+    req.session.data[versionKey]['reassign-reference'] = req.body.reference;
   }
   if (typeof req.body.isPriorAuthority !== 'undefined') {
-    req.session.data['v6-v5']['reassign-is-prior-authority'] = req.body.isPriorAuthority === 'true';
+    req.session.data[versionKey]['reassign-is-prior-authority'] = req.body.isPriorAuthority === 'true';
   }
-  res.redirect('/v6-v5/confirm-reassign');
+  res.redirect(basePath + '/confirm-reassign');
 });
 
 router.get('/confirm-reassign', function(req, res) {
-  const ref = req.session.data['v6-v5']['reassign-reference'] || null;
-  const isPriorAuthority = Boolean(req.session.data['v6-v5']['reassign-is-prior-authority']);
+  const ref = req.session.data[versionKey]['reassign-reference'] || null;
+  const isPriorAuthority = Boolean(req.session.data[versionKey]['reassign-is-prior-authority']);
   let application = null;
 
-  if (ref && req.session.data['v6-v5']['assigned-applications']) {
-    application = req.session.data['v6-v5']['assigned-applications'].find(app => app.ref === ref && Boolean(app.isPriorAuthority) === isPriorAuthority) || null;
+  if (ref && req.session.data[versionKey]['assigned-applications']) {
+    application = req.session.data[versionKey]['assigned-applications'].find(app => app.ref === ref && Boolean(app.isPriorAuthority) === isPriorAuthority) || null;
     if (!application) {
-      application = req.session.data['v6-v5']['assigned-applications'].find(app => app.ref === ref) || null;
+      application = req.session.data[versionKey]['assigned-applications'].find(app => app.ref === ref) || null;
     }
   }
 
@@ -2055,21 +2050,21 @@ router.get('/confirm-reassign', function(req, res) {
 });
 
 router.post('/your-list', function(req, res) {
-  const ref = req.body.reference || req.session.data['v6-v5']['reassign-reference'];
+  const ref = req.body.reference || req.session.data[versionKey]['reassign-reference'];
   const isPriorAuthority = (typeof req.body.isPriorAuthority !== 'undefined')
     ? req.body.isPriorAuthority === 'true'
-    : Boolean(req.session.data['v6-v5']['reassign-is-prior-authority']);
+    : Boolean(req.session.data[versionKey]['reassign-is-prior-authority']);
 
-  const assignedApplications = req.session.data['v6-v5']['assigned-applications'] || [];
+  const assignedApplications = req.session.data[versionKey]['assigned-applications'] || [];
   const beforeCount = assignedApplications.length;
 
   if (ref && assignedApplications.length > 0) {
-    const linkedGroupRows = req.session.data['v6-v5']['linked-cases-by-reference-v4'] && req.session.data['v6-v5']['linked-cases-by-reference-v4'][ref]
-      ? req.session.data['v6-v5']['linked-cases-by-reference-v4'][ref]
+    const linkedGroupRows = req.session.data[versionKey]['linked-cases-by-reference-v4'] && req.session.data[versionKey]['linked-cases-by-reference-v4'][ref]
+      ? req.session.data[versionKey]['linked-cases-by-reference-v4'][ref]
       : [];
     const linkedGroupRefs = [...new Set(linkedGroupRows.map(row => row.reference).filter(Boolean))];
 
-    req.session.data['v6-v5']['assigned-applications'] = assignedApplications.filter(app => {
+    req.session.data[versionKey]['assigned-applications'] = assignedApplications.filter(app => {
       if (isPriorAuthority) {
         return !(app.ref === ref && Boolean(app.isPriorAuthority));
       }
@@ -2086,51 +2081,51 @@ router.post('/your-list', function(req, res) {
     });
   }
 
-  const afterCount = (req.session.data['v6-v5']['assigned-applications'] || []).length;
-  req.session.data['v6-v5']['reassigned-case-count'] = Math.max(beforeCount - afterCount, 0);
+  const afterCount = (req.session.data[versionKey]['assigned-applications'] || []).length;
+  req.session.data[versionKey]['reassigned-case-count'] = Math.max(beforeCount - afterCount, 0);
 
   if (req.body['reassigned']) {
-    req.session.data['v6-v5']['reassigned'] = req.body['reassigned'];
+    req.session.data[versionKey]['reassigned'] = req.body['reassigned'];
   }
   if (req.body['reassign-to']) {
-    req.session.data['v6-v5']['reassign-to'] = req.body['reassign-to'];
+    req.session.data[versionKey]['reassign-to'] = req.body['reassign-to'];
   }
 
-  req.session.data['v6-v5']['reassign-reference'] = null;
-  req.session.data['v6-v5']['reassign-is-prior-authority'] = null;
+  req.session.data[versionKey]['reassign-reference'] = null;
+  req.session.data[versionKey]['reassign-is-prior-authority'] = null;
 
   // If we came from the main v6 journey, return there with a success banner
   if (ref) {
     addHistoryEvent(req, ref, 'Application reassigned', req.body['reassign-to'] || 'Caseworker');
-    res.redirect('/v6-v5/yourlist');
+    res.redirect(basePath + '/yourlist');
     return;
   }
 
   // Keep isolated example journey working
-  res.redirect('/v6-v5/your-list');
+  res.redirect(basePath + '/your-list');
 });
 
 router.get('/yourlist', function(req, res) {
-  if (!req.session.data['v6-v5']['assigned-applications']) {
-    req.session.data['v6-v5']['assigned-applications'] = [];
+  if (!req.session.data[versionKey]['assigned-applications']) {
+    req.session.data[versionKey]['assigned-applications'] = [];
   }
   ensureRedeterminationRequestIds(req);
 
-  const reassigned = req.session.data['v6-v5']['reassigned'];
-  const reassignedTo = req.session.data['v6-v5']['reassign-to'];
-  const reassignedCaseCount = Number(req.session.data['v6-v5']['reassigned-case-count'] || 0);
-  req.session.data['v6-v5']['reassigned'] = null;
-  req.session.data['v6-v5']['reassign-to'] = null;
-  req.session.data['v6-v5']['reassigned-case-count'] = null;
+  const reassigned = req.session.data[versionKey]['reassigned'];
+  const reassignedTo = req.session.data[versionKey]['reassign-to'];
+  const reassignedCaseCount = Number(req.session.data[versionKey]['reassigned-case-count'] || 0);
+  req.session.data[versionKey]['reassigned'] = null;
+  req.session.data[versionKey]['reassign-to'] = null;
+  req.session.data[versionKey]['reassigned-case-count'] = null;
 
   // Restore any stored decisions from decision-store
-  if (req.session.data['v6-v5']['decision-store']) {
-    req.session.data['v6-v5']['assigned-applications'].forEach(app => {
-      restoreDecisionData(app, req.session.data['v6-v5']['decision-store']);
+  if (req.session.data[versionKey]['decision-store']) {
+    req.session.data[versionKey]['assigned-applications'].forEach(app => {
+      restoreDecisionData(app, req.session.data[versionKey]['decision-store']);
     });
   }
 
-  const applications = groupAssignedRedeterminations(req, req.session.data['v6-v5']['assigned-applications']);
+  const applications = groupAssignedRedeterminations(req, req.session.data[versionKey]['assigned-applications']);
 
   res.render('v6-v5/my-applications.html', {
     pageTitle: 'Your list',
@@ -2142,8 +2137,8 @@ router.get('/yourlist', function(req, res) {
 });
 
 router.get('/add-application/:reference', function(req, res) {
-  if (!req.session.data['v6-v5']['assigned-applications']) {
-    req.session.data['v6-v5']['assigned-applications'] = [];
+  if (!req.session.data[versionKey]['assigned-applications']) {
+    req.session.data[versionKey]['assigned-applications'] = [];
   }
 
   const ref = req.params.reference;
@@ -2154,35 +2149,35 @@ router.get('/add-application/:reference', function(req, res) {
   const assignedCaseworker = caseworkers[Math.floor(Math.random() * caseworkers.length)];
 
   // Regenerate open applications to ensure we have current data
-  if (!req.session.data['v6-v5']['open-applications']) {
-    req.session.data['v6-v5']['open-applications'] = req.session.data['v6-v5']['open-applications-all'] || [];
+  if (!req.session.data[versionKey]['open-applications']) {
+    req.session.data[versionKey]['open-applications'] = req.session.data[versionKey]['open-applications-all'] || [];
   }
 
-  if (!req.session.data['v6-v5']['open-applications-all']) {
-    req.session.data['v6-v5']['open-applications-all'] = [];
+  if (!req.session.data[versionKey]['open-applications-all']) {
+    req.session.data[versionKey]['open-applications-all'] = [];
   }
   ensureRedeterminationRequestIds(req);
 
   // Get the full application data from open applications, matching requested variant when provided.
   let openApp = null;
-  if (req.session.data['v6-v5']['open-applications']) {
+  if (req.session.data[versionKey]['open-applications']) {
     if (hasRedeterminationParam) {
       const requestedOrder = Number(req.query.redeterminationIndex);
-      openApp = req.session.data['v6-v5']['open-applications'].find(app => app.ref === ref
+      openApp = req.session.data[versionKey]['open-applications'].find(app => app.ref === ref
         && Boolean(app.isRedetermination) === isRedeterminationRequested
         && (!isRedeterminationRequested || app.redeterminationOrder === requestedOrder)) || null;
     } else if (hasPriorAuthorityParam) {
-      openApp = req.session.data['v6-v5']['open-applications'].find(app => app.ref === ref && app.isPriorAuthority === isPriorAuthorityRequested) || null;
+      openApp = req.session.data[versionKey]['open-applications'].find(app => app.ref === ref && app.isPriorAuthority === isPriorAuthorityRequested) || null;
     }
     if (!openApp && !hasRedeterminationParam) {
-      openApp = req.session.data['v6-v5']['open-applications'].find(app => app.ref === ref) || null;
+      openApp = req.session.data[versionKey]['open-applications'].find(app => app.ref === ref) || null;
     }
   }
 
-  const linkedGroupRows = req.session.data['v6-v5']['linked-cases-by-reference-v4'] && req.session.data['v6-v5']['linked-cases-by-reference-v4'][ref]
-    ? req.session.data['v6-v5']['linked-cases-by-reference-v4'][ref]
+  const linkedGroupRows = req.session.data[versionKey]['linked-cases-by-reference-v4'] && req.session.data[versionKey]['linked-cases-by-reference-v4'][ref]
+    ? req.session.data[versionKey]['linked-cases-by-reference-v4'][ref]
     : [];
-  const targetRefs = openApp && (openApp.isRedetermination || openApp.comparisonExampleType)
+  const targetRefs = openApp && (openApp.isRedetermination || openApp.isPriorAuthorityReview || openApp.comparisonExampleType)
     ? [ref]
     : openApp && openApp.isStandaloneLinkedCase
     ? [ref]
@@ -2205,7 +2200,7 @@ router.get('/add-application/:reference', function(req, res) {
 
   function isAlreadyAssigned(targetRef, application) {
     const targetApplication = application ? { ...application, ref: targetRef } : { ref: targetRef };
-    return req.session.data['v6-v5']['assigned-applications'].some(app => applicationVariantKey(app) === applicationVariantKey(targetApplication));
+    return req.session.data[versionKey]['assigned-applications'].some(app => applicationVariantKey(app) === applicationVariantKey(targetApplication));
   }
 
   function buildAssignedApp(targetRef, sourceApplication) {
@@ -2250,7 +2245,7 @@ router.get('/add-application/:reference', function(req, res) {
   }
 
   const applicationsToAssign = openApp && openApp.isRedetermination
-    ? req.session.data['v6-v5']['open-applications'].filter(application => application.ref === ref && application.isRedetermination)
+    ? req.session.data[versionKey]['open-applications'].filter(application => application.ref === ref && application.isRedetermination)
       .map(application => ({ reference: ref, application }))
     : targetRefs.map(targetRef => ({ reference: targetRef, application: targetRef === ref ? openApp : null }));
 
@@ -2262,8 +2257,8 @@ router.get('/add-application/:reference', function(req, res) {
 
     const assignedApp = buildAssignedApp(targetRef, targetApplication);
 
-    if (req.session.data['v6-v5']['decision-store'] && req.session.data['v6-v5']['decision-store'][targetRef]) {
-      const stored = req.session.data['v6-v5']['decision-store'][targetRef];
+    if (req.session.data[versionKey]['decision-store'] && req.session.data[versionKey]['decision-store'][targetRef]) {
+      const stored = req.session.data[versionKey]['decision-store'][targetRef];
       assignedApp.status = stored.status;
       assignedApp.decisionDate = stored.decisionDate;
       assignedApp.decisionType = stored.decisionType;
@@ -2271,11 +2266,11 @@ router.get('/add-application/:reference', function(req, res) {
       if (stored.refusalReason) assignedApp.refusalReason = stored.refusalReason;
     }
 
-    req.session.data['v6-v5']['assigned-applications'].push(assignedApp);
+    req.session.data[versionKey]['assigned-applications'].push(assignedApp);
     if (!addedRefs.includes(targetRef)) addedRefs.push(targetRef);
   });
 
-  req.session.data['v6-v5']['open-applications-all'] = req.session.data['v6-v5']['open-applications-all'].filter(app => {
+  req.session.data[versionKey]['open-applications-all'] = req.session.data[versionKey]['open-applications-all'].filter(app => {
     if (app.ref !== ref) return true;
     if (hasRedeterminationParam) {
       if (Boolean(app.isRedetermination) !== isRedeterminationRequested) return true;
@@ -2286,7 +2281,7 @@ router.get('/add-application/:reference', function(req, res) {
     return false;
   });
 
-  const remainingOpenApplications = req.session.data['v6-v5']['open-applications-all'];
+  const remainingOpenApplications = req.session.data[versionKey]['open-applications-all'];
   const initialCount = remainingOpenApplications.filter(app => !app.isPriorAuthority).length;
   const priorCount = remainingOpenApplications.filter(app => app.isPriorAuthority).length;
   const preferredReplacementType = initialCount > priorCount
@@ -2296,43 +2291,43 @@ router.get('/add-application/:reference', function(req, res) {
       : (Math.random() > 0.5 ? 'initial' : 'prior');
 
   const existingVariantKeys = new Set();
-  (req.session.data['v6-v5']['open-applications-all'] || []).forEach(app => {
+  (req.session.data[versionKey]['open-applications-all'] || []).forEach(app => {
     existingVariantKeys.add(applicationVariantKey(app));
   });
-  (req.session.data['v6-v5']['assigned-applications'] || []).forEach(app => {
+  (req.session.data[versionKey]['assigned-applications'] || []).forEach(app => {
     existingVariantKeys.add(applicationVariantKey(app));
   });
 
-  const replacementScenarioIndex = req.session.data['v6-v5']['demo-replacement-scenario-index'] || 0;
+  const replacementScenarioIndex = req.session.data[versionKey]['demo-replacement-scenario-index'] || 0;
   const replacementScenario = DEMO_REPLACEMENT_SCENARIOS[
     replacementScenarioIndex % DEMO_REPLACEMENT_SCENARIOS.length
   ];
-  req.session.data['v6-v5']['demo-replacement-scenario-index'] = replacementScenarioIndex + 1;
+  req.session.data[versionKey]['demo-replacement-scenario-index'] = replacementScenarioIndex + 1;
   const refillData = { completed: [] };
-  const refreshedLinkedCases = assignLinkedCaseMetadata(req.session.data['v6-v5']['open-applications-all']);
-  req.session.data['v6-v5']['linked-cases-by-reference-v4'] = {
-    ...(req.session.data['v6-v5']['linked-cases-by-reference-v4'] || {}),
+  const refreshedLinkedCases = assignLinkedCaseMetadata(req.session.data[versionKey]['open-applications-all']);
+  req.session.data[versionKey]['linked-cases-by-reference-v4'] = {
+    ...(req.session.data[versionKey]['linked-cases-by-reference-v4'] || {}),
     ...refreshedLinkedCases
   };
 
-  if (!req.session.data['v6-v5']['completed-applications']) {
-    req.session.data['v6-v5']['completed-applications'] = [];
+  if (!req.session.data[versionKey]['completed-applications']) {
+    req.session.data[versionKey]['completed-applications'] = [];
   }
 
   refillData.completed.forEach(app => {
     app._mockGenerated = true;
-    req.session.data['v6-v5']['completed-applications'].push(app);
+    req.session.data[versionKey]['completed-applications'].push(app);
   });
 
   // Log assignment to caseworker history when they add it to their list
-  if (!req.session.data['v6-v5']['app-history']) {
-    req.session.data['v6-v5']['app-history'] = {};
+  if (!req.session.data[versionKey]['app-history']) {
+    req.session.data[versionKey]['app-history'] = {};
   }
-  if (!req.session.data['v6-v5']['app-history'][ref]) {
-    req.session.data['v6-v5']['app-history'][ref] = [];
+  if (!req.session.data[versionKey]['app-history'][ref]) {
+    req.session.data[versionKey]['app-history'][ref] = [];
   }
 
-  const openAppForHistory = req.session.data['v6-v5']['open-applications'] ? req.session.data['v6-v5']['open-applications'].find(app => app.ref === ref) : null;
+  const openAppForHistory = req.session.data[versionKey]['open-applications'] ? req.session.data[versionKey]['open-applications'].find(app => app.ref === ref) : null;
   let datetime;
 
   if (openAppForHistory) {
@@ -2352,7 +2347,7 @@ router.get('/add-application/:reference', function(req, res) {
     });
   }
 
-  req.session.data['v6-v5']['app-history'][ref].push({
+  req.session.data[versionKey]['app-history'][ref].push({
     timestamp: datetime,
     action: openApp && openApp.isRedetermination ? (openApp.redeterminationType || 'Add proceedings') + ' assigned to your list' : 'Application assigned to ' + assignedCaseworker,
     caseworker: assignedCaseworker,
@@ -2372,30 +2367,30 @@ router.get('/add-application/:reference', function(req, res) {
       linkedAddedCount: Math.max(0, addedRefs.length - 1)
     });
   } else {
-    res.redirect('/v6-v5/open-applications');
+    res.redirect(basePath + '/open-applications');
   }
 });
 
 router.get('/remove-application/:reference', function(req, res) {
   const ref = req.params.reference;
-  const removedApplication = (req.session.data['v6-v5']['assigned-applications'] || []).find(app => app.ref === ref);
-  if (req.session.data['v6-v5']['assigned-applications']) {
-    req.session.data['v6-v5']['assigned-applications'] = req.session.data['v6-v5']['assigned-applications'].filter(app => app.ref !== ref);
+  const removedApplication = (req.session.data[versionKey]['assigned-applications'] || []).find(app => app.ref === ref);
+  if (req.session.data[versionKey]['assigned-applications']) {
+    req.session.data[versionKey]['assigned-applications'] = req.session.data[versionKey]['assigned-applications'].filter(app => app.ref !== ref);
   }
   if (removedApplication) {
     addHistoryEvent(req, ref, removedApplication.isRedetermination ? (removedApplication.redeterminationType || 'Add proceedings') + ' removed from your list' : 'Application removed from your list', removedApplication.caseworker || 'Caseworker');
   }
 
-  res.redirect('/v6-v5/yourlist');
+  res.redirect(basePath + '/yourlist');
 });
 
 router.get('/manage-linked-cases/:reference', function(req, res) {
   const reference = req.params.reference;
-  const linkedCasesByReference = req.session.data['v6-v5']['linked-cases-by-reference-v4'] || {};
+  const linkedCasesByReference = req.session.data[versionKey]['linked-cases-by-reference-v4'] || {};
   const linkedCases = linkedCasesByReference[reference] || [];
   const applications = [
-    ...(req.session.data['v6-v5']['open-applications-all'] || []),
-    ...(req.session.data['v6-v5']['assigned-applications'] || [])
+    ...(req.session.data[versionKey]['open-applications-all'] || []),
+    ...(req.session.data[versionKey]['assigned-applications'] || [])
   ];
   const caseRows = linkedCases.map(linkedCase => {
     const application = applications.find(item => item.ref === linkedCase.reference);
@@ -2407,7 +2402,7 @@ router.get('/manage-linked-cases/:reference', function(req, res) {
       firm: application && application.firm ? application.firm : 'Not available'
     };
   });
-  const candidates = (req.session.data['v6-v5']['open-applications-all'] || [])
+  const candidates = (req.session.data[versionKey]['open-applications-all'] || [])
     .filter(application => application.isStandaloneLinkedCase && !application.isPriorAuthority)
     .map(application => ({
       reference: application.ref,
@@ -2429,16 +2424,16 @@ router.get('/manage-linked-cases/:reference', function(req, res) {
 router.get('/manage-linked-cases/:reference/unlink/:caseReference', function(req, res) {
   const reference = req.params.reference;
   const caseReference = req.params.caseReference;
-  const linkedCasesByReference = req.session.data['v6-v5']['linked-cases-by-reference-v4'] || {};
+  const linkedCasesByReference = req.session.data[versionKey]['linked-cases-by-reference-v4'] || {};
   const linkedCases = linkedCasesByReference[reference] || [];
   const applications = [
-    ...(req.session.data['v6-v5']['open-applications-all'] || []),
-    ...(req.session.data['v6-v5']['assigned-applications'] || [])
+    ...(req.session.data[versionKey]['open-applications-all'] || []),
+    ...(req.session.data[versionKey]['assigned-applications'] || [])
   ];
   const linkedCase = linkedCases.find(item => item.reference === caseReference && item.role !== 'Lead');
 
   if (!linkedCase) {
-    res.redirect('/v6-v5/manage-linked-cases/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/manage-linked-cases/' + encodeURIComponent(reference));
     return;
   }
 
@@ -2458,7 +2453,7 @@ router.get('/manage-linked-cases/:reference/unlink/:caseReference', function(req
 router.post('/manage-linked-cases/:reference/unlink/:caseReference', function(req, res) {
   const reference = req.params.reference;
   const caseReference = req.params.caseReference;
-  const linkedCasesByReference = req.session.data['v6-v5']['linked-cases-by-reference-v4'] || {};
+  const linkedCasesByReference = req.session.data[versionKey]['linked-cases-by-reference-v4'] || {};
   const linkedCases = linkedCasesByReference[reference] || [];
   const remainingCases = linkedCases.filter(item => item.reference !== caseReference);
 
@@ -2467,23 +2462,23 @@ router.post('/manage-linked-cases/:reference/unlink/:caseReference', function(re
       linkedCasesByReference[item.reference] = remainingCases;
     });
     delete linkedCasesByReference[caseReference];
-    req.session.data['v6-v5']['linked-cases-by-reference-v4'] = linkedCasesByReference;
+    req.session.data[versionKey]['linked-cases-by-reference-v4'] = linkedCasesByReference;
     addHistoryEvent(req, reference, 'Linked case removed', 'Caseworker', 'Removed linked case ' + caseReference);
   }
 
-  res.redirect('/v6-v5/manage-linked-cases/' + encodeURIComponent(reference));
+  res.redirect(basePath + '/manage-linked-cases/' + encodeURIComponent(reference));
 });
 
 router.post('/manage-linked-cases/:reference', function(req, res) {
   const reference = req.params.reference;
   const newLinkedReference = req.body['new-linked-reference'];
-  const linkedCasesByReference = req.session.data['v6-v5']['linked-cases-by-reference-v4'] || {};
+  const linkedCasesByReference = req.session.data[versionKey]['linked-cases-by-reference-v4'] || {};
   const linkedCases = linkedCasesByReference[reference] || [];
-  const newLinkedApplication = (req.session.data['v6-v5']['open-applications-all'] || [])
+  const newLinkedApplication = (req.session.data[versionKey]['open-applications-all'] || [])
     .find(application => application.ref === newLinkedReference && application.isStandaloneLinkedCase && !application.isPriorAuthority);
 
   if (!newLinkedApplication || linkedCases.length === 0) {
-    res.redirect('/v6-v5/manage-linked-cases/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/manage-linked-cases/' + encodeURIComponent(reference));
     return;
   }
 
@@ -2503,11 +2498,11 @@ router.post('/manage-linked-cases/:reference', function(req, res) {
   linkedCases.forEach(linkedCase => {
     linkedCasesByReference[linkedCase.reference] = linkedCases;
   });
-  req.session.data['v6-v5']['linked-cases-by-reference-v4'] = linkedCasesByReference;
+  req.session.data[versionKey]['linked-cases-by-reference-v4'] = linkedCasesByReference;
   addHistoryEvent(req, reference, 'Linked case added', 'Caseworker', 'Added linked case ' + newLinkedReference);
 
   const leadCase = linkedCases.find(linkedCase => linkedCase.role === 'Lead');
-  const leadApplication = (req.session.data['v6-v5']['assigned-applications'] || [])
+  const leadApplication = (req.session.data[versionKey]['assigned-applications'] || [])
     .find(application => application.ref === (leadCase && leadCase.reference));
   const assignedDate = new Date().toLocaleDateString('en-GB', {
     day: '2-digit',
@@ -2515,11 +2510,11 @@ router.post('/manage-linked-cases/:reference', function(req, res) {
     year: 'numeric'
   });
 
-  if (!req.session.data['v6-v5']['assigned-applications']) {
-    req.session.data['v6-v5']['assigned-applications'] = [];
+  if (!req.session.data[versionKey]['assigned-applications']) {
+    req.session.data[versionKey]['assigned-applications'] = [];
   }
-  if (!req.session.data['v6-v5']['assigned-applications'].some(application => application.ref === newLinkedReference)) {
-    req.session.data['v6-v5']['assigned-applications'].push({
+  if (!req.session.data[versionKey]['assigned-applications'].some(application => application.ref === newLinkedReference)) {
+    req.session.data[versionKey]['assigned-applications'].push({
       ...newLinkedApplication,
       linkedCaseGroupId: leadApplication && leadApplication.linkedCaseGroupId,
       linkedCaseRole: 'New link',
@@ -2530,12 +2525,12 @@ router.post('/manage-linked-cases/:reference', function(req, res) {
     });
   }
 
-  req.session.data['v6-v5']['open-applications-all'] = req.session.data['v6-v5']['open-applications-all']
+  req.session.data[versionKey]['open-applications-all'] = req.session.data[versionKey]['open-applications-all']
     .filter(application => application.ref !== newLinkedReference);
-  req.session.data['v6-v5']['open-applications'] = (req.session.data['v6-v5']['open-applications'] || [])
+  req.session.data[versionKey]['open-applications'] = (req.session.data[versionKey]['open-applications'] || [])
     .filter(application => application.ref !== newLinkedReference);
 
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference));
 });
 
 router.get('/testing-scenario/:document', function(req, res) {
@@ -2551,36 +2546,36 @@ router.get('/application/:reference/history', function(req, res) {
   const ref = req.params.reference;
 
   // Ensure seeded applications and history are always available
-  if (!req.session.data['v6-v5']['completed-applications']) {
-    req.session.data['v6-v5']['completed-applications'] = [];
+  if (!req.session.data[versionKey]['completed-applications']) {
+    req.session.data[versionKey]['completed-applications'] = [];
   }
   const seededRefsHistory = [...new Set(SEEDED_APPLICATIONS.map(a => a.ref))];
-  req.session.data['v6-v5']['completed-applications'] = req.session.data['v6-v5']['completed-applications'].filter(a => !seededRefsHistory.includes(a.ref));
+  req.session.data[versionKey]['completed-applications'] = req.session.data[versionKey]['completed-applications'].filter(a => !seededRefsHistory.includes(a.ref));
   SEEDED_APPLICATIONS.forEach(seeded => {
-    req.session.data['v6-v5']['completed-applications'].push(seeded);
+    req.session.data[versionKey]['completed-applications'].push(seeded);
   });
 
   // Always ensure seeded history is available
-  if (!req.session.data['v6-v5']['app-history']) {
-    req.session.data['v6-v5']['app-history'] = {};
+  if (!req.session.data[versionKey]['app-history']) {
+    req.session.data[versionKey]['app-history'] = {};
   }
 
   // Only initialize seeded history if not already set (preserve user-added notes)
   Object.keys(SEEDED_HISTORY).forEach(r => {
-    if (!req.session.data['v6-v5']['app-history'][r]) {
-      req.session.data['v6-v5']['app-history'][r] = SEEDED_HISTORY[r];
+    if (!req.session.data[versionKey]['app-history'][r]) {
+      req.session.data[versionKey]['app-history'][r] = SEEDED_HISTORY[r];
     }
   });
-  if (!req.session.data['v6-v5']['app-history'][ref] || req.session.data['v6-v5']['app-history'][ref].length === 0 ||
-      (req.session.data['v6-v5']['app-history'][ref].length > 0 && !req.session.data['v6-v5']['app-history'][ref][0].action)) {
+  if (!req.session.data[versionKey]['app-history'][ref] || req.session.data[versionKey]['app-history'][ref].length === 0 ||
+      (req.session.data[versionKey]['app-history'][ref].length > 0 && !req.session.data[versionKey]['app-history'][ref][0].action)) {
 
-    req.session.data['v6-v5']['app-history'][ref] = [];
+    req.session.data[versionKey]['app-history'][ref] = [];
 
     // Add initial application received entry
     let submittedDate = 'N/A';
 
-    if (req.session.data['v6-v5']['open-applications']) {
-      const openApp = req.session.data['v6-v5']['open-applications'].find(app => app.ref === ref);
+    if (req.session.data[versionKey]['open-applications']) {
+      const openApp = req.session.data[versionKey]['open-applications'].find(app => app.ref === ref);
       if (openApp && openApp.submitted) {
         submittedDate = openApp.submitted;
       }
@@ -2596,7 +2591,7 @@ router.get('/application/:reference/history', function(req, res) {
     const timeStr = String(randomHour).padStart(2, '0') + ':' + String(randomMin).padStart(2, '0');
     const datetime = submittedDate + ' ' + timeStr;
 
-    req.session.data['v6-v5']['app-history'][ref].push({
+    req.session.data[versionKey]['app-history'][ref].push({
       timestamp: datetime,
       action: 'Initial application received',
       caseworker: 'N/A',
@@ -2604,8 +2599,8 @@ router.get('/application/:reference/history', function(req, res) {
     });
   }
 
-  const assignedApp = req.session.data['v6-v5']['assigned-applications'] ? req.session.data['v6-v5']['assigned-applications'].find(app => app.ref === ref) : null;
-  const history = req.session.data['v6-v5']['app-history'][ref] || [];
+  const assignedApp = req.session.data[versionKey]['assigned-applications'] ? req.session.data[versionKey]['assigned-applications'].find(app => app.ref === ref) : null;
+  const history = req.session.data[versionKey]['app-history'][ref] || [];
 
   res.render('v6-v5/application-history-modern.html', {
     reference: ref,
@@ -2619,11 +2614,11 @@ router.post('/application/:reference/add-note', function(req, res) {
   const note = req.body.historyNote; // Form field is named "historyNote"
   const caseworkerName = 'Caseworker'; // In real scenario, get from session/auth
 
-  if (!req.session.data['v6-v5']['app-history']) {
-    req.session.data['v6-v5']['app-history'] = {};
+  if (!req.session.data[versionKey]['app-history']) {
+    req.session.data[versionKey]['app-history'] = {};
   }
-  if (!req.session.data['v6-v5']['app-history'][ref]) {
-    req.session.data['v6-v5']['app-history'][ref] = [];
+  if (!req.session.data[versionKey]['app-history'][ref]) {
+    req.session.data[versionKey]['app-history'][ref] = [];
   }
 
   const now = new Date();
@@ -2637,7 +2632,7 @@ router.post('/application/:reference/add-note', function(req, res) {
   });
 
   // Add note using new versioned event structure (append to end maintains version indices)
-  req.session.data['v6-v5']['app-history'][ref].push({
+  req.session.data[versionKey]['app-history'][ref].push({
     timestamp: timestamp,
     action: 'Note Added',
     caseworker: caseworkerName,
@@ -2646,13 +2641,14 @@ router.post('/application/:reference/add-note', function(req, res) {
   });
 
   // Set toast message for success notification
-  req.session.data['v6-v5'].toast = {
+  req.session.data[versionKey].toast = {
     show: true,
     message: 'Your notes have been successfully added',
     type: 'success'
   };
 
-  res.redirect('/v6-v5/application/' + ref + '#application-history');
+  res.redirect(basePath + '/application/' + encodeURIComponent(ref)
+    + (isStandalonePrototype ? '' : '?isRedetermination=true') + '#application-history');
 });
 
 router.get('/search', function(req, res) {
@@ -2660,24 +2656,24 @@ router.get('/search', function(req, res) {
   let results = [];
 
   // Always ensure seeded applications are in completed-applications
-  if (!req.session.data['v6-v5']['completed-applications']) {
-    req.session.data['v6-v5']['completed-applications'] = [];
+  if (!req.session.data[versionKey]['completed-applications']) {
+    req.session.data[versionKey]['completed-applications'] = [];
   }
   // Remove stale seeded entries and re-inject fresh ones
   const seededRefs = [...new Set(SEEDED_APPLICATIONS.map(a => a.ref))];
-  req.session.data['v6-v5']['completed-applications'] = req.session.data['v6-v5']['completed-applications'].filter(a => !seededRefs.includes(a.ref));
+  req.session.data[versionKey]['completed-applications'] = req.session.data[versionKey]['completed-applications'].filter(a => !seededRefs.includes(a.ref));
   SEEDED_APPLICATIONS.forEach(seeded => {
-    req.session.data['v6-v5']['completed-applications'].push(seeded);
+    req.session.data[versionKey]['completed-applications'].push(seeded);
   });
 
   // Always ensure seeded history is available (but don't overwrite existing)
-  if (!req.session.data['v6-v5']['app-history']) {
-    req.session.data['v6-v5']['app-history'] = {};
+  if (!req.session.data[versionKey]['app-history']) {
+    req.session.data[versionKey]['app-history'] = {};
   }
   Object.keys(SEEDED_HISTORY).forEach(ref => {
     // Only initialize if not already set (preserves added notes)
-    if (!req.session.data['v6-v5']['app-history'][ref]) {
-      req.session.data['v6-v5']['app-history'][ref] = SEEDED_HISTORY[ref];
+    if (!req.session.data[versionKey]['app-history'][ref]) {
+      req.session.data[versionKey]['app-history'][ref] = SEEDED_HISTORY[ref];
     }
   });
 
@@ -2687,33 +2683,42 @@ router.get('/search', function(req, res) {
     // status of the initial application that shares the same reference. Decided
     // redeterminations are surfaced separately via redetermination-decision-store below.
     const uniqueApps = {};
-    if (req.session.data['v6-v5']['assigned-applications']) {
-      req.session.data['v6-v5']['assigned-applications'].forEach(app => {
+    if (req.session.data[versionKey]['assigned-applications']) {
+      req.session.data[versionKey]['assigned-applications'].forEach(app => {
         if (app.isRedetermination) return;
         uniqueApps[app.ref] = app;
       });
     }
-    if (req.session.data['v6-v5']['completed-applications']) {
-      req.session.data['v6-v5']['completed-applications'].forEach(app => {
+    if (req.session.data[versionKey]['completed-applications']) {
+      req.session.data[versionKey]['completed-applications'].forEach(app => {
         if (app.isRedetermination) return;
         if (!uniqueApps[app.ref]) {
           uniqueApps[app.ref] = app;
         }
       });
     }
-    if (req.session.data['v6-v5']['open-applications']) {
-      req.session.data['v6-v5']['open-applications'].forEach(app => {
+    if (req.session.data[versionKey]['open-applications']) {
+      req.session.data[versionKey]['open-applications'].forEach(app => {
         if (app.isRedetermination) return;
         if (!uniqueApps[app.ref]) {
           uniqueApps[app.ref] = app;
         }
       });
+    }
+    if (includePriorAuthorityReview) {
+      for (const application of [
+        ...(req.session.data[versionKey]['open-applications-all'] || []),
+        ...(req.session.data[versionKey]['completed-applications'] || []),
+        ...(req.session.data[versionKey]['assigned-applications'] || [])
+      ]) {
+        if (application.isPriorAuthorityReview) uniqueApps[application.ref] = application;
+      }
     }
 
     // Restore any stored decisions from decision-store
-    if (req.session.data['v6-v5']['decision-store']) {
+    if (req.session.data[versionKey]['decision-store']) {
       Object.values(uniqueApps).forEach(app => {
-        restoreDecisionData(app, req.session.data['v6-v5']['decision-store']);
+        restoreDecisionData(app, req.session.data[versionKey]['decision-store']);
       });
     }
 
@@ -2747,7 +2752,8 @@ router.get('/search', function(req, res) {
         dob: app.dob,
         submitted: app.submitted,
         firm: app.firm || 'Not available',
-        type: app.isPriorAuthority ? ('Prior authority<br><strong>' + (app.priorAuthorityType || '') + '</strong>') : 'Initial application',
+        type: app.isPriorAuthorityReview ? 'Prior authority review'
+          : app.isPriorAuthority ? ('Prior authority<br><strong>' + (app.priorAuthorityType || '') + '</strong>') : 'Initial application',
         outcome: outcome,
         outcomeClass: outcomeClass
       };
@@ -2755,7 +2761,7 @@ router.get('/search', function(req, res) {
 
     // Redetermination decisions are stored separately so they remain searchable
     // with their own status even when a same-reference application already exists.
-    const redeterminationStore = req.session.data['v6-v5']['redetermination-decision-store'] || {};
+    const redeterminationStore = req.session.data[versionKey]['redetermination-decision-store'] || {};
     const referencesWithInitialRow = new Set(results.map(row => row.ref));
     const referencesWithRedeterminationRow = new Set();
     Object.values(redeterminationStore).filter(entry => {
@@ -2824,15 +2830,20 @@ router.get('/search', function(req, res) {
 });
 
 router.get('/application-details', function(req, res) {
-  const reference = req.query.reference || req.query.ref || req.session.data['v6-v5']['decision-reference'] || 'L-12Z-13P';
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+  const reference = req.query.reference || req.query.ref || req.session.data[versionKey]['decision-reference'] || 'L-12Z-13P';
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference));
 });
 
 router.use('/application/:reference/redeterminations', function(req, res, next) {
   const requests = getRedeterminationsForReference(req, req.params.reference);
   if (!requests.some(request => request.groupedRedeterminationFlow) || !hasGrantedInitialApplication(req, req.params.reference)) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(req.params.reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(req.params.reference));
     return;
+  }
+  if (!isStandalonePrototype && req.path !== '/confirmation'
+      && !(req.session.data[versionKey]['assigned-applications'] || [])
+        .some(application => application.ref === req.params.reference && application.isRedetermination)) {
+    return res.redirect(basePath + '/application/' + encodeURIComponent(req.params.reference) + '?isRedetermination=true');
   }
   res.locals.groupedRequests = requests;
   next();
@@ -2843,11 +2854,11 @@ router.post('/application/:reference/redeterminations/proceeding/:index/start-ed
   const index = Number(req.params.index);
   const requests = res.locals.groupedRequests.filter(request => !['Granted', 'Refused'].includes(request.status));
   if (!requests.some(request => request.index === index)) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
     return;
   }
 
-  const drafts = req.session.data['v6-v5']['grouped-redetermination-drafts'] || (req.session.data['v6-v5']['grouped-redetermination-drafts'] = {});
+  const drafts = req.session.data[versionKey]['grouped-redetermination-drafts'] || (req.session.data[versionKey]['grouped-redetermination-drafts'] = {});
   const previousDraft = drafts[reference] || {};
   drafts[reference] = {
     ...previousDraft,
@@ -2864,7 +2875,7 @@ router.post('/application/:reference/redeterminations/proceeding/:index/start-ed
     })),
     errors: []
   };
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/proceeding/' + index + '/edit');
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/proceeding/' + index + '/edit');
 });
 
 router.get('/application/:reference/redeterminations/proceeding/:index/edit', function(req, res) {
@@ -2873,14 +2884,14 @@ router.get('/application/:reference/redeterminations/proceeding/:index/edit', fu
   const requests = res.locals.groupedRequests.filter(request => !['Granted', 'Refused'].includes(request.status));
   const request = requests.find(item => item.index === index);
   if (!request) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
     return;
   }
 
-  const edits = req.session.data['v6-v5']['grouped-redetermination-edits']?.[reference] || {};
+  const edits = req.session.data[versionKey]['grouped-redetermination-edits']?.[reference] || {};
   const savedEdit = edits[index] || {};
   const reviewAnswer = req.query.from === 'check-answers'
-    ? req.session.data['v6-v5']['grouped-redetermination-drafts']?.[reference]?.decisions?.find(answer => answer.index === index)
+    ? req.session.data[versionKey]['grouped-redetermination-drafts']?.[reference]?.decisions?.find(answer => answer.index === index)
     : null;
   res.render('v6-v5/redetermination-edit-proceeding.njk', {
     reference,
@@ -2905,11 +2916,11 @@ router.post('/application/:reference/redeterminations/proceeding/:index/edit', f
   const requests = res.locals.groupedRequests.filter(request => !['Granted', 'Refused'].includes(request.status));
   const request = requests.find(item => item.index === index);
   if (!request) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
     return;
   }
 
-  const savedEdit = req.session.data['v6-v5']['grouped-redetermination-edits']?.[reference]?.[index] || {};
+  const savedEdit = req.session.data[versionKey]['grouped-redetermination-edits']?.[reference]?.[index] || {};
   const values = {
     proceedingName: String(req.body.proceedingName || '').trim(),
     clientRole: String(req.body.clientRole || '').trim(),
@@ -2950,13 +2961,13 @@ router.post('/application/:reference/redeterminations/proceeding/:index/edit', f
     return;
   }
 
-  const edits = req.session.data['v6-v5']['grouped-redetermination-edits'] || (req.session.data['v6-v5']['grouped-redetermination-edits'] = {});
+  const edits = req.session.data[versionKey]['grouped-redetermination-edits'] || (req.session.data[versionKey]['grouped-redetermination-edits'] = {});
   edits[reference] = edits[reference] || {};
   edits[reference][index] = values;
-  const updateSuccess = req.session.data['v6-v5']['grouped-redetermination-update-success']
-    || (req.session.data['v6-v5']['grouped-redetermination-update-success'] = {});
+  const updateSuccess = req.session.data[versionKey]['grouped-redetermination-update-success']
+    || (req.session.data[versionKey]['grouped-redetermination-update-success'] = {});
   updateSuccess[reference] = true;
-  const draft = req.session.data['v6-v5']['grouped-redetermination-drafts']?.[reference];
+  const draft = req.session.data[versionKey]['grouped-redetermination-drafts']?.[reference];
   if (draft) {
     draft.decisions = (draft.decisions || []).map(answer => answer.index === index ? {
       ...answer,
@@ -2969,18 +2980,18 @@ router.post('/application/:reference/redeterminations/proceeding/:index/edit', f
     } : answer);
     draft.errors = [];
   }
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
 });
 
 router.get('/application/:reference/redeterminations/decision', function(req, res) {
   const reference = req.params.reference;
   const requests = res.locals.groupedRequests.filter(request => !['Granted', 'Refused'].includes(request.status));
   if (!requests.length) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '?isRedetermination=true');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '?isRedetermination=true');
     return;
   }
-  const draft = req.session.data['v6-v5']['grouped-redetermination-drafts']?.[reference] || {};
-  const proceedingEdits = req.session.data['v6-v5']['grouped-redetermination-edits']?.[reference] || {};
+  const draft = req.session.data[versionKey]['grouped-redetermination-drafts']?.[reference] || {};
+  const proceedingEdits = req.session.data[versionKey]['grouped-redetermination-edits']?.[reference] || {};
   const requestsWithAnswers = requests.map(request => ({
     ...request,
     answer: {
@@ -2988,8 +2999,8 @@ router.get('/application/:reference/redeterminations/decision', function(req, re
       ...(proceedingEdits[request.index] || {})
     }
   }));
-  const proceedingUpdated = req.session.data['v6-v5']['grouped-redetermination-update-success']?.[reference];
-  delete req.session.data['v6-v5']['grouped-redetermination-update-success']?.[reference];
+  const proceedingUpdated = req.session.data[versionKey]['grouped-redetermination-update-success']?.[reference];
+  delete req.session.data[versionKey]['grouped-redetermination-update-success']?.[reference];
   res.render('v6-v5/grouped-redetermination-decision.njk', { reference, requests: requestsWithAnswers, draft, proceedingUpdated });
 });
 
@@ -3011,10 +3022,10 @@ function getProceedingExplanation(body, index, decision, proceedingName, errors)
 
 function getApplicationSubmittedDate(req, reference) {
   const applicationSources = [
-    req.session.data['v6-v5']['open-applications-all'],
-    req.session.data['v6-v5']['assigned-applications'],
-    req.session.data['v6-v5']['completed-applications'],
-    req.session.data['v6-v5']['open-applications']
+    req.session.data[versionKey]['open-applications-all'],
+    req.session.data[versionKey]['assigned-applications'],
+    req.session.data[versionKey]['completed-applications'],
+    req.session.data[versionKey]['open-applications']
   ];
   const application = applicationSources
     .flat()
@@ -3074,15 +3085,15 @@ router.post('/application/:reference/redeterminations/decision', function(req, r
   const reference = req.params.reference;
   const requests = res.locals.groupedRequests.filter(request => !['Granted', 'Refused'].includes(request.status));
   if (!requests.length) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '?isRedetermination=true');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '?isRedetermination=true');
     return;
   }
   const errors = [];
-  const proceedingEdits = req.session.data['v6-v5']['grouped-redetermination-edits']?.[reference] || {};
+  const proceedingEdits = req.session.data[versionKey]['grouped-redetermination-edits']?.[reference] || {};
   const decisions = requests.map(request => {
     const decision = req.body['decision-' + request.index];
     const grantDate = decision === 'grant' ? getGroupedCertificateGrantDate(req.body, request.index, req, reference) : null;
-    const previousAnswer = req.session.data['v6-v5']['grouped-redetermination-drafts']?.[reference]?.decisions?.find(answer => answer.index === request.index);
+    const previousAnswer = req.session.data[versionKey]['grouped-redetermination-drafts']?.[reference]?.decisions?.find(answer => answer.index === request.index);
     const proceedingEdit = proceedingEdits[request.index] || {};
     const proceedingName = (req.body['proceeding-' + request.index] ?? proceedingEdit.proceedingName ?? previousAnswer?.proceedingName ?? request.redeterminationProceeding).trim();
     const clientRole = (req.body['role-' + request.index] ?? proceedingEdit.clientRole ?? previousAnswer?.clientRole ?? request.redeterminationClientRole).trim();
@@ -3105,10 +3116,10 @@ router.post('/application/:reference/redeterminations/decision', function(req, r
     };
   });
   const draft = { decisions, proceedingMode: 'existing', additions: [], errors };
-  req.session.data['v6-v5']['grouped-redetermination-drafts'] = req.session.data['v6-v5']['grouped-redetermination-drafts'] || {};
-  req.session.data['v6-v5']['grouped-redetermination-drafts'][reference] = draft;
+  req.session.data[versionKey]['grouped-redetermination-drafts'] = req.session.data[versionKey]['grouped-redetermination-drafts'] || {};
+  req.session.data[versionKey]['grouped-redetermination-drafts'][reference] = draft;
   const nextStep = errors.length ? 'decision' : 'check-answers';
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/' + nextStep);
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/' + nextStep);
 });
 
 function hasValidNewProceedingDecisions(draft) {
@@ -3119,14 +3130,14 @@ function hasValidNewProceedingDecisions(draft) {
 
 router.get('/application/:reference/redeterminations/new-proceedings/decision', function(req, res) {
   const reference = req.params.reference;
-  const draft = req.session.data['v6-v5']['grouped-redetermination-drafts']?.[reference];
+  const draft = req.session.data[versionKey]['grouped-redetermination-drafts']?.[reference];
   if (!draft || draft.proceedingMode !== 'new' || draft.errors.length || !draft.additions.length) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
     return;
   }
   const pendingRequests = res.locals.groupedRequests.filter(request => !['Granted', 'Refused'].includes(request.status));
   if (!pendingRequests.length) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '?isRedetermination=true');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '?isRedetermination=true');
     return;
   }
   const requests = draft.additions.map((addition, position) => ({
@@ -3156,9 +3167,9 @@ router.get('/application/:reference/redeterminations/new-proceedings/decision', 
 
 router.post('/application/:reference/redeterminations/new-proceedings/decision', function(req, res) {
   const reference = req.params.reference;
-  const draft = req.session.data['v6-v5']['grouped-redetermination-drafts']?.[reference];
+  const draft = req.session.data[versionKey]['grouped-redetermination-drafts']?.[reference];
   if (!draft || draft.proceedingMode !== 'new' || draft.errors.length || !draft.additions.length) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
     return;
   }
   const errors = [];
@@ -3174,7 +3185,7 @@ router.post('/application/:reference/redeterminations/new-proceedings/decision',
     if (grantDate?.submittedDateMissing) errors.push({ text: 'The application submission date is unavailable. Select another date for ' + addition.proceedingName, href: '#certificate-grant-date-type-new-' + position });
   });
   draft.newProceedingErrors = errors;
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/' + (errors.length ? 'new-proceedings/decision' : 'check-answers'));
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/' + (errors.length ? 'new-proceedings/decision' : 'check-answers'));
 });
 
 function validateGroupedRefusalExplanations(draft) {
@@ -3190,35 +3201,35 @@ function validateGroupedRefusalExplanations(draft) {
 
 router.get('/application/:reference/redeterminations/check-answers', function(req, res) {
   const reference = req.params.reference;
-  const draft = req.session.data['v6-v5']['grouped-redetermination-drafts']?.[reference];
+  const draft = req.session.data[versionKey]['grouped-redetermination-drafts']?.[reference];
   if (draft) validateGroupedRefusalExplanations(draft);
   if (!draft || draft.errors.length) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
     return;
   }
   if (draft.proceedingMode === 'new' && (!hasValidNewProceedingDecisions(draft) || draft.newProceedingErrors?.length)) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/new-proceedings/decision');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/new-proceedings/decision');
     return;
   }
   const decisions = draft.decisions.map(answer => ({ ...res.locals.groupedRequests.find(request => request.index === answer.index), ...answer }));
   res.render('v6-v5/grouped-redetermination-check-answers.njk', { reference, draft, decisions });
 });
 
-router.post('/application/:reference/redeterminations/check-answers', function(req, res) {
+router.post('/application/:reference/redeterminations/check-answers', function(req, res, next) {
   const reference = req.params.reference;
-  const draft = req.session.data['v6-v5']['grouped-redetermination-drafts']?.[reference];
+  const draft = req.session.data[versionKey]['grouped-redetermination-drafts']?.[reference];
   if (draft) validateGroupedRefusalExplanations(draft);
   const requests = res.locals.groupedRequests;
   const pending = requests.filter(request => !['Granted', 'Refused'].includes(request.status));
   if (!draft || draft.errors.length || !pending.length || (draft.proceedingMode !== 'new' && pending.some(request => !draft.decisions.some(answer => answer.index === request.index)))) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/decision');
     return;
   }
   if (draft.proceedingMode === 'new' && (!hasValidNewProceedingDecisions(draft) || draft.newProceedingErrors?.length)) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/new-proceedings/decision');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/new-proceedings/decision');
     return;
   }
-  const store = req.session.data['v6-v5']['redetermination-decision-store'] || (req.session.data['v6-v5']['redetermination-decision-store'] = {});
+  const store = req.session.data[versionKey]['redetermination-decision-store'] || (req.session.data[versionKey]['redetermination-decision-store'] = {});
   if (draft.proceedingMode === 'new') {
     pending.forEach(request => {
       store[reference + '|' + request.index] = { ...request, reference, status: 'Granted', decisionType: 'Grant', replacedByNewProceedings: true, decisionReason: '' };
@@ -3265,23 +3276,26 @@ router.post('/application/:reference/redeterminations/check-answers', function(r
       certificateGrantDateYear: addition.certificateGrantDateYear,
       certificateGrantDate: addition.certificateGrantDate
     };
-    req.session.data['v6-v5']['completed-applications'].push(request);
+    req.session.data[versionKey]['completed-applications'].push(request);
     const decisionReason = addition.decision === 'refuse' ? addition.explanation : '';
     store[reference + '|' + index] = { ...request, reference, index, decisionReason };
     addHistoryEvent(req, reference, addition.proceedingName + ': ' + status, request.caseworker || 'Caseworker', decisionReason);
   });
   removeResolvedRedeterminationGroupFromList(req, reference);
-  req.session.data['v6-v5']['grouped-redetermination-completed'] = req.session.data['v6-v5']['grouped-redetermination-completed'] || {};
-  req.session.data['v6-v5']['grouped-redetermination-completed'][reference] = true;
-  delete req.session.data['v6-v5']['grouped-redetermination-drafts'][reference];
-  delete req.session.data['v6-v5']['grouped-redetermination-edits']?.[reference];
-  ensureGroupedRedeterminationExamples(req);
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redeterminations/confirmation');
+  req.session.data[versionKey]['grouped-redetermination-completed'] = req.session.data[versionKey]['grouped-redetermination-completed'] || {};
+  req.session.data[versionKey]['grouped-redetermination-completed'][reference] = true;
+  delete req.session.data[versionKey]['grouped-redetermination-drafts'][reference];
+  delete req.session.data[versionKey]['grouped-redetermination-edits']?.[reference];
+  if (isStandalonePrototype) ensureGroupedRedeterminationExamples(req);
+  req.session.save(error => {
+    if (error) return next(error);
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redeterminations/confirmation');
+  });
 });
 
 router.get('/application/:reference/redeterminations/confirmation', function(req, res) {
-  if (!req.session.data['v6-v5']['grouped-redetermination-completed']?.[req.params.reference]) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(req.params.reference) + '/redeterminations/decision');
+  if (!req.session.data[versionKey]['grouped-redetermination-completed']?.[req.params.reference]) {
+    res.redirect(basePath + '/application/' + encodeURIComponent(req.params.reference) + '/redeterminations/decision');
     return;
   }
   res.render('v6-v5/grouped-redetermination-confirmation.njk', { reference: req.params.reference });
@@ -3294,18 +3308,18 @@ router.get('/application/:reference/redetermination/:index/decision', function(r
   const redetermination = redeterminations[index];
 
   if (!hasGrantedInitialApplication(req, reference)) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference));
     return;
   }
 
   if (!redetermination) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference));
     return;
   }
 
-  const error = req.session.data['v6-v5']['redetermination-decision-error'];
-  const storedAnswers = req.session.data['v6-v5']['redetermination-grant-answers'];
-  delete req.session.data['v6-v5']['redetermination-decision-error'];
+  const error = req.session.data[versionKey]['redetermination-decision-error'];
+  const storedAnswers = req.session.data[versionKey]['redetermination-grant-answers'];
+  delete req.session.data[versionKey]['redetermination-decision-error'];
   res.render('v6-v5/redetermination-decision.njk', {
     pageTitle: 'Make a decision',
     reference: reference,
@@ -3321,44 +3335,44 @@ router.post('/application/:reference/redetermination/:index/decision', function(
   const decision = req.body.decision;
   const redeterminations = getRedeterminationsForReference(req, reference);
   const redetermination = redeterminations[index];
-  const detailsUrl = '/v6-v5/application/' + encodeURIComponent(reference) + '?isRedetermination=true&redeterminationIndex=' + index;
+  const detailsUrl = basePath + '/application/' + encodeURIComponent(reference) + '?isRedetermination=true&redeterminationIndex=' + index;
 
   if (!hasGrantedInitialApplication(req, reference)) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference));
     return;
   }
 
   if (!['grant', 'refuse'].includes(decision)) {
-    req.session.data['v6-v5']['redetermination-decision-error'] = 'Select grant or refuse to continue';
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/decision');
+    req.session.data[versionKey]['redetermination-decision-error'] = 'Select grant or refuse to continue';
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/decision');
     return;
   }
 
   if (!redetermination) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference));
     return;
   }
 
   if (decision === 'grant') {
-    delete req.session.data['v6-v5']['redetermination-grant-answers'];
+    delete req.session.data[versionKey]['redetermination-grant-answers'];
     addHistoryEvent(req, reference, 'Add proceedings decision started', 'Caseworker');
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant');
     return;
   }
 
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/refuse');
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/refuse');
 });
 
 router.get('/application/:reference/redetermination/:index/refuse', function(req, res) {
   const reference = req.params.reference;
   const index = Number(req.params.index);
   const redetermination = getRedeterminationsForReference(req, reference)[index];
-  const answers = req.session.data['v6-v5']['redetermination-grant-answers'] || {};
-  const errors = req.session.data['v6-v5']['redetermination-refusal-errors'] || {};
-  delete req.session.data['v6-v5']['redetermination-refusal-errors'];
+  const answers = req.session.data[versionKey]['redetermination-grant-answers'] || {};
+  const errors = req.session.data[versionKey]['redetermination-refusal-errors'] || {};
+  delete req.session.data[versionKey]['redetermination-refusal-errors'];
 
   if (!hasGrantedInitialApplication(req, reference) || !redetermination) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference));
     return;
   }
 
@@ -3381,7 +3395,7 @@ router.post('/application/:reference/redetermination/:index/refuse', function(re
   const errors = {};
 
   if (!hasGrantedInitialApplication(req, reference) || !redetermination) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference));
     return;
   }
 
@@ -3395,38 +3409,38 @@ router.post('/application/:reference/redetermination/:index/refuse', function(re
   }
 
   if (Object.keys(errors).length > 0) {
-    req.session.data['v6-v5']['redetermination-refusal-errors'] = errors;
-    req.session.data['v6-v5']['redetermination-grant-answers'] = {
+    req.session.data[versionKey]['redetermination-refusal-errors'] = errors;
+    req.session.data[versionKey]['redetermination-grant-answers'] = {
       decision: 'refuse',
       refusalReason: refusalReason,
       decisionReason: decisionReason
     };
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/refuse');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/refuse');
     return;
   }
 
-  req.session.data['v6-v5']['redetermination-grant-answers'] = {
+  req.session.data[versionKey]['redetermination-grant-answers'] = {
     decision: 'refuse',
     refusalReason: refusalReason,
     decisionReason: decisionReason
   };
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/check-answers');
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/check-answers');
 });
 
 router.get('/application/:reference/redetermination/:index/grant', function(req, res) {
   const reference = req.params.reference;
   const index = Number(req.params.index);
-  const error = req.session.data['v6-v5']['redetermination-grant-error'];
-  const errorField = req.session.data['v6-v5']['redetermination-grant-error-field'];
-  const formState = req.session.data['v6-v5']['redetermination-grant-form'] || req.session.data['v6-v5']['redetermination-grant-answers'] || {};
-  delete req.session.data['v6-v5']['redetermination-grant-error'];
-  delete req.session.data['v6-v5']['redetermination-grant-error-field'];
-  delete req.session.data['v6-v5']['redetermination-grant-form'];
+  const error = req.session.data[versionKey]['redetermination-grant-error'];
+  const errorField = req.session.data[versionKey]['redetermination-grant-error-field'];
+  const formState = req.session.data[versionKey]['redetermination-grant-form'] || req.session.data[versionKey]['redetermination-grant-answers'] || {};
+  delete req.session.data[versionKey]['redetermination-grant-error'];
+  delete req.session.data[versionKey]['redetermination-grant-error-field'];
+  delete req.session.data[versionKey]['redetermination-grant-form'];
 
   const redetermination = getRedeterminationsForReference(req, reference)[index];
 
   if (!hasGrantedInitialApplication(req, reference)) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference));
     return;
   }
 
@@ -3486,40 +3500,40 @@ router.post('/application/:reference/redetermination/:index/grant', function(req
       errorMessage = 'Explain your decision';
       errorField = 'justification';
     }
-    req.session.data['v6-v5']['redetermination-grant-error'] = errorMessage;
-    req.session.data['v6-v5']['redetermination-grant-error-field'] = errorField;
-    req.session.data['v6-v5']['redetermination-grant-form'] = { proceeding, justification, newProceeding };
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant');
+    req.session.data[versionKey]['redetermination-grant-error'] = errorMessage;
+    req.session.data[versionKey]['redetermination-grant-error-field'] = errorField;
+    req.session.data[versionKey]['redetermination-grant-form'] = { proceeding, justification, newProceeding };
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant');
     return;
   }
 
   if (!hasGrantedInitialApplication(req, reference)) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference));
     return;
   }
 
-  req.session.data['v6-v5']['redetermination-grant-answers'] = {
-    ...(req.session.data['v6-v5']['redetermination-grant-answers'] || {}),
+  req.session.data[versionKey]['redetermination-grant-answers'] = {
+    ...(req.session.data[versionKey]['redetermination-grant-answers'] || {}),
     decision: 'grant',
     proceeding,
     justification,
     newProceeding
   };
-  delete req.session.data['v6-v5']['redetermination-grant-date-errors'];
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant-date');
+  delete req.session.data[versionKey]['redetermination-grant-date-errors'];
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant-date');
 });
 
 router.get('/application/:reference/redetermination/:index/grant-date', function(req, res) {
   const reference = req.params.reference;
   const index = Number(req.params.index);
-  const answers = req.session.data['v6-v5']['redetermination-grant-answers'];
+  const answers = req.session.data[versionKey]['redetermination-grant-answers'];
   if (!answers) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant');
     return;
   }
 
-  const errors = req.session.data['v6-v5']['redetermination-grant-date-errors'] || {};
-  delete req.session.data['v6-v5']['redetermination-grant-date-errors'];
+  const errors = req.session.data[versionKey]['redetermination-grant-date-errors'] || {};
+  delete req.session.data[versionKey]['redetermination-grant-date-errors'];
   res.render('v6-v5/redetermination-grant-date.njk', {
     pageTitle: 'When should the certificate be granted from?',
     reference: reference,
@@ -3535,9 +3549,9 @@ router.get('/application/:reference/redetermination/:index/grant-date', function
 router.post('/application/:reference/redetermination/:index/grant-date', function(req, res) {
   const reference = req.params.reference;
   const index = Number(req.params.index);
-  const answers = req.session.data['v6-v5']['redetermination-grant-answers'];
+  const answers = req.session.data[versionKey]['redetermination-grant-answers'];
   if (!answers) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant');
     return;
   }
 
@@ -3582,12 +3596,12 @@ router.post('/application/:reference/redetermination/:index/grant-date', functio
   }
 
   if (Object.keys(errors).length > 0) {
-    req.session.data['v6-v5']['redetermination-grant-date-errors'] = errors;
+    req.session.data[versionKey]['redetermination-grant-date-errors'] = errors;
     answers.certificateGrantDateType = dateType;
     answers.certificateGrantDateDay = day;
     answers.certificateGrantDateMonth = month;
     answers.certificateGrantDateYear = year;
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant-date');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant-date');
     return;
   }
 
@@ -3596,23 +3610,23 @@ router.post('/application/:reference/redetermination/:index/grant-date', functio
   answers.certificateGrantDateMonth = month;
   answers.certificateGrantDateYear = year;
   answers.certificateGrantDate = certificateGrantDate;
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/check-answers');
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/check-answers');
 });
 
 router.get('/application/:reference/redetermination/:index/check-answers', function(req, res) {
   const reference = req.params.reference;
   const index = req.params.index;
-  const answers = req.session.data['v6-v5']['redetermination-grant-answers'];
+  const answers = req.session.data[versionKey]['redetermination-grant-answers'];
 
   if (!answers) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/decision');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/decision');
     return;
   }
 
   const redetermination = getRedeterminationsForReference(req, reference)[Number(index)];
 
   if (!hasGrantedInitialApplication(req, reference)) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference));
     return;
   }
 
@@ -3633,7 +3647,7 @@ router.get('/application/:reference/redetermination/:index/check-answers', funct
   }
 
   if (!answers.certificateGrantDate) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant-date');
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/grant-date');
     return;
   }
 
@@ -3656,10 +3670,10 @@ router.get('/application/:reference/redetermination/:index/check-answers', funct
 router.post('/application/:reference/redetermination/:index/check-answers', function(req, res) {
   const reference = req.params.reference;
   const index = Number(req.params.index);
-  const answers = req.session.data['v6-v5']['redetermination-grant-answers'];
+  const answers = req.session.data[versionKey]['redetermination-grant-answers'];
 
   if (!answers) {
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference));
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference));
     return;
   }
 
@@ -3667,7 +3681,7 @@ router.post('/application/:reference/redetermination/:index/check-answers', func
 
   if (answers.decision === 'refuse') {
     if (!redetermination || !REDETERMINATION_REFUSAL_REASONS.includes(answers.refusalReason) || !answers.decisionReason) {
-      res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/refuse');
+      res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '/redetermination/' + index + '/refuse');
       return;
     }
 
@@ -3675,8 +3689,8 @@ router.post('/application/:reference/redetermination/:index/check-answers', func
     redetermination.decisionType = 'Refuse';
     redetermination.refusalReason = answers.refusalReason;
     redetermination.decisionReason = answers.decisionReason;
-    if (!req.session.data['v6-v5']['redetermination-decision-store']) req.session.data['v6-v5']['redetermination-decision-store'] = {};
-    req.session.data['v6-v5']['redetermination-decision-store'][reference + '|' + index] = {
+    if (!req.session.data[versionKey]['redetermination-decision-store']) req.session.data[versionKey]['redetermination-decision-store'] = {};
+    req.session.data[versionKey]['redetermination-decision-store'][reference + '|' + index] = {
       reference: reference,
       index: index,
       status: 'Refused',
@@ -3691,9 +3705,9 @@ router.post('/application/:reference/redetermination/:index/check-answers', func
       firm: redetermination.firm
     };
     addHistoryEvent(req, reference, 'Add proceedings refused', redetermination.caseworker || 'Caseworker', answers.decisionReason, { From: 'Submitted', To: 'Refused' });
-    delete req.session.data['v6-v5']['redetermination-grant-answers'];
+    delete req.session.data[versionKey]['redetermination-grant-answers'];
     removeResolvedRedeterminationGroupFromList(req, reference);
-    res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '?isRedetermination=true&redeterminationIndex=' + index);
+    res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '?isRedetermination=true&redeterminationIndex=' + index);
     return;
   }
 
@@ -3707,10 +3721,10 @@ router.post('/application/:reference/redetermination/:index/check-answers', func
       redetermination.newProceedingDetails = answers.newProceeding;
     }
 
-    if (!req.session.data['v6-v5']['redetermination-decision-store']) {
-      req.session.data['v6-v5']['redetermination-decision-store'] = {};
+    if (!req.session.data[versionKey]['redetermination-decision-store']) {
+      req.session.data[versionKey]['redetermination-decision-store'] = {};
     }
-    req.session.data['v6-v5']['redetermination-decision-store'][reference + '|' + index] = {
+    req.session.data[versionKey]['redetermination-decision-store'][reference + '|' + index] = {
       reference: reference,
       index: index,
       status: 'Granted',
@@ -3726,8 +3740,8 @@ router.post('/application/:reference/redetermination/:index/check-answers', func
     removeResolvedRedeterminationGroupFromList(req, reference);
   }
 
-  delete req.session.data['v6-v5']['redetermination-grant-answers'];
-  res.redirect('/v6-v5/application/' + encodeURIComponent(reference) + '?isRedetermination=true&redeterminationIndex=' + index);
+  delete req.session.data[versionKey]['redetermination-grant-answers'];
+  res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '?isRedetermination=true&redeterminationIndex=' + index);
 });
 
 router.get('/application/:reference/redetermination/:index/confirmation', function(req, res) {
@@ -3751,7 +3765,7 @@ router.get('/application/:reference', function(req, res) {
   };
   const linkedCasesByReference = {
     ...defaultLinkedCasesByReference,
-    ...(req.session.data['v6-v5']['linked-cases-by-reference-v4'] || {})
+    ...(req.session.data[versionKey]['linked-cases-by-reference-v4'] || {})
   };
   const linkedCases = requestedRedetermination ? [] : (linkedCasesByReference[reference] || []);
   const hasLinkedCases = linkedCases.length > 0;
@@ -3759,10 +3773,10 @@ router.get('/application/:reference', function(req, res) {
   const isAssociatedLinkedCase = Boolean(currentLinkedCase && currentLinkedCase.role === 'Associated');
   const leadLinkedCase = linkedCases.find(linkedCase => linkedCase.role === 'Lead') || null;
   const linkedLeadReference = leadLinkedCase ? leadLinkedCase.reference : null;
-  const assignedApplications = req.session.data['v6-v5']['assigned-applications'] || [];
+  const assignedApplications = req.session.data[versionKey]['assigned-applications'] || [];
 
   function getLinkedCaseStatus(targetRef, fallbackStatus) {
-    const storedDecision = req.session.data['v6-v5']['decision-store'] && req.session.data['v6-v5']['decision-store'][targetRef];
+    const storedDecision = req.session.data[versionKey]['decision-store'] && req.session.data[versionKey]['decision-store'][targetRef];
     if (storedDecision && storedDecision.status === 'Granted') {
       return { text: 'Granted', className: 'govuk-tag--green' };
     }
@@ -3807,53 +3821,59 @@ router.get('/application/:reference', function(req, res) {
   });
 
   // Ensure seeded applications are always available
-  if (!req.session.data['v6-v5']['completed-applications']) {
-    req.session.data['v6-v5']['completed-applications'] = [];
+  if (!req.session.data[versionKey]['completed-applications']) {
+    req.session.data[versionKey]['completed-applications'] = [];
   }
   const seededRefsApp = [...new Set(SEEDED_APPLICATIONS.map(a => a.ref))];
-  req.session.data['v6-v5']['completed-applications'] = req.session.data['v6-v5']['completed-applications'].filter(a => !seededRefsApp.includes(a.ref));
+  req.session.data[versionKey]['completed-applications'] = req.session.data[versionKey]['completed-applications'].filter(a => !seededRefsApp.includes(a.ref));
   SEEDED_APPLICATIONS.forEach(seeded => {
-    req.session.data['v6-v5']['completed-applications'].push(seeded);
+    req.session.data[versionKey]['completed-applications'].push(seeded);
   });
-  if (!req.session.data['v6-v5']['app-history']) {
-    req.session.data['v6-v5']['app-history'] = {};
+  if (!req.session.data[versionKey]['app-history']) {
+    req.session.data[versionKey]['app-history'] = {};
   }
   Object.keys(SEEDED_HISTORY).forEach(ref => {
     // Only initialize if not already set (preserves added notes)
-    if (!req.session.data['v6-v5']['app-history'][ref]) {
-      req.session.data['v6-v5']['app-history'][ref] = SEEDED_HISTORY[ref];
+    if (!req.session.data[versionKey]['app-history'][ref]) {
+      req.session.data[versionKey]['app-history'][ref] = SEEDED_HISTORY[ref];
     }
   });
 
   // Redeterminations only exist on generated mock data, so seed it here too —
   // otherwise an application reached without first visiting Open applications
   // would incorrectly appear to have no redetermination requests.
-  if (!req.session.data['v6-v5']['open-applications-all'] || !req.session.data['v6-v5']['open-applications-all'].some(app => app.isRedetermination)) {
+  if (!req.session.data[versionKey]['open-applications-all'] || !req.session.data[versionKey]['open-applications-all'].some(app => app.isRedetermination)) {
     const mockData = generateMockApplications(8);
-    req.session.data['v6-v5']['open-applications-all'] = mockData.open;
-    if (!req.session.data['v6-v5']['completed-applications']) {
-      req.session.data['v6-v5']['completed-applications'] = [];
+    const reviews = (req.session.data[versionKey]['open-applications-all'] || []).filter(application => application.isPriorAuthorityReview);
+    req.session.data[versionKey]['open-applications-all'] = [...mockData.open, ...reviews];
+    if (!req.session.data[versionKey]['completed-applications']) {
+      req.session.data[versionKey]['completed-applications'] = [];
     }
-    req.session.data['v6-v5']['completed-applications'] = req.session.data['v6-v5']['completed-applications']
+    req.session.data[versionKey]['completed-applications'] = req.session.data[versionKey]['completed-applications']
       .filter(a => a._mockGenerated !== true);
     mockData.completed.forEach(a => {
       a._mockGenerated = true;
-      req.session.data['v6-v5']['completed-applications'].push(a);
+      req.session.data[versionKey]['completed-applications'].push(a);
     });
   }
   ensureRedeterminationScenarioVariety(req);
   ensureGeneratedRedeterminationHistory(req, reference);
 
+  if (includePriorAuthorityReview) {
+    ensurePriorAuthorityReview(req.session.data[versionKey]);
+    randomizeReviewReason(req.session.data[versionKey], reference);
+  }
+  const reviewApplication = includePriorAuthorityReview ? findReview(req.session.data[versionKey], reference) : null;
   const applicationCollections = [
-    req.session.data['v6-v5']['assigned-applications'] || [],
-    req.session.data['v6-v5']['completed-applications'] || [],
-    req.session.data['v6-v5']['open-applications'] || [],
-    req.session.data['v6-v5']['open-applications-all'] || []
+    req.session.data[versionKey]['assigned-applications'] || [],
+    req.session.data[versionKey]['completed-applications'] || [],
+    req.session.data[versionKey]['open-applications'] || [],
+    req.session.data[versionKey]['open-applications-all'] || []
   ];
 
   function findApplicationVariant(isPriorAuthority, isRedetermination = false) {
     for (const collection of applicationCollections) {
-      const match = collection.find(app => app.ref === reference && Boolean(app.isPriorAuthority) === isPriorAuthority && Boolean(app.isRedetermination) === isRedetermination);
+      const match = collection.find(app => app.ref === reference && !app.isPriorAuthorityReview && Boolean(app.isPriorAuthority) === isPriorAuthority && Boolean(app.isRedetermination) === isRedetermination);
       if (match) {
         return match;
       }
@@ -3865,8 +3885,8 @@ router.get('/application/:reference', function(req, res) {
     if (!app) return null;
     const hydrated = { ...app };
     // decision-store is for the initial application decision, not PA requests.
-    if (!hydrated.isPriorAuthority && req.session.data['v6-v5']['decision-store'] && req.session.data['v6-v5']['decision-store'][reference]) {
-      const stored = req.session.data['v6-v5']['decision-store'][reference];
+    if (!hydrated.isPriorAuthority && req.session.data[versionKey]['decision-store'] && req.session.data[versionKey]['decision-store'][reference]) {
+      const stored = req.session.data[versionKey]['decision-store'][reference];
       hydrated.status = stored.status;
       hydrated.decisionDate = stored.decisionDate;
       hydrated.decisionType = stored.decisionType;
@@ -3879,7 +3899,7 @@ router.get('/application/:reference', function(req, res) {
   const initialApplicationData = applyStoredDecision(findApplicationVariant(false));
   const priorAuthorityApplicationData = applyStoredDecision(findApplicationVariant(true));
   const redeterminations = getRedeterminationsForReference(req, reference);
-  const groupedProceedingEdits = req.session.data['v6-v5']['grouped-redetermination-edits']?.[reference] || {};
+  const groupedProceedingEdits = req.session.data[versionKey]['grouped-redetermination-edits']?.[reference] || {};
   redeterminations.forEach(redetermination => {
     const edit = groupedProceedingEdits[redetermination.index];
     if (edit?.proceedingName) redetermination.redeterminationProceeding = edit.proceedingName;
@@ -3894,8 +3914,8 @@ router.get('/application/:reference', function(req, res) {
     justification: submittedRedetermination.redeterminationJustification
   } : null;
   if (redeterminationAdditionalDetails) {
-    const providerAnswersByReference = req.session.data['v6-v5']['redetermination-provider-answers-v4']
-      || (req.session.data['v6-v5']['redetermination-provider-answers-v4'] = {});
+    const providerAnswersByReference = req.session.data[versionKey]['redetermination-provider-answers-v4']
+      || (req.session.data[versionKey]['redetermination-provider-answers-v4'] = {});
     if (!providerAnswersByReference[reference] || providerAnswersByReference[reference].schemaVersion !== 6) {
       const scenario = Math.floor(Math.random() * 3);
       providerAnswersByReference[reference] = {
@@ -4036,16 +4056,16 @@ router.get('/application/:reference', function(req, res) {
   };
 
   // Initialize history with initial application received entry if it doesn't exist
-  if (!req.session.data['v6-v5']['app-history']) {
-    req.session.data['v6-v5']['app-history'] = {};
+  if (!req.session.data[versionKey]['app-history']) {
+    req.session.data[versionKey]['app-history'] = {};
   }
 
   // Ensure the history entry exists and has the correct format
-  if (!req.session.data['v6-v5']['app-history'][reference] || req.session.data['v6-v5']['app-history'][reference].length === 0 ||
-      (req.session.data['v6-v5']['app-history'][reference].length > 0 && !req.session.data['v6-v5']['app-history'][reference][0].action)) {
+  if (!req.session.data[versionKey]['app-history'][reference] || req.session.data[versionKey]['app-history'][reference].length === 0 ||
+      (req.session.data[versionKey]['app-history'][reference].length > 0 && !req.session.data[versionKey]['app-history'][reference][0].action)) {
 
     // Clear and initialize
-    req.session.data['v6-v5']['app-history'][reference] = [];
+    req.session.data[versionKey]['app-history'][reference] = [];
 
     // Add initial application received entry
     let submittedDate = 'N/A';
@@ -4053,9 +4073,9 @@ router.get('/application/:reference', function(req, res) {
     // Try to get submitted date from applicationData first
     if (applicationData && applicationData.submitted) {
       submittedDate = applicationData.submitted;
-    } else if (req.session.data['v6-v5']['open-applications']) {
+    } else if (req.session.data[versionKey]['open-applications']) {
       // Try to get from open-applications if not found in applicationData
-      const openApp = req.session.data['v6-v5']['open-applications'].find(app => app.ref === reference);
+      const openApp = req.session.data[versionKey]['open-applications'].find(app => app.ref === reference);
       if (openApp && openApp.submitted) {
         submittedDate = openApp.submitted;
       }
@@ -4072,7 +4092,7 @@ router.get('/application/:reference', function(req, res) {
     const timeStr = String(randomHour).padStart(2, '0') + ':' + String(randomMin).padStart(2, '0');
     const datetime = submittedDate + ' ' + timeStr;
 
-    req.session.data['v6-v5']['app-history'][reference].push({
+    req.session.data[versionKey]['app-history'][reference].push({
       timestamp: datetime,
       action: 'Initial application received',
       caseworker: 'N/A',
@@ -4088,24 +4108,26 @@ router.get('/application/:reference', function(req, res) {
       || redeterminations[0]
     : null;
   const selectedRedeterminationIndex = selectedRedetermination ? selectedRedetermination.index : requestedRedeterminationIndex;
-  const isAssigned = requestedRedetermination
+  const isAssigned = reviewApplication
+    ? assignedApplications.some(app => app.ref === reference && app.isPriorAuthorityReview)
+    : requestedRedetermination
     ? assignedApplications.some(app => app.ref === reference && app.isRedetermination && app.redeterminationOrder === selectedRedeterminationIndex)
     : assignedApplications.some(app => app.ref === reference && Boolean(app.isPriorAuthority) === requestedPriorAuthority);
   const isInitialApplicationAssigned = assignedApplications.some(app => app.ref === reference && !app.isPriorAuthority);
   const isPriorAuthorityAssigned = assignedApplications.some(app => app.ref === reference && app.isPriorAuthority);
   const isLateLinkedCase = Boolean(applicationData && applicationData.isStandaloneLinkedCase);
-  const statusApplication = requestedRedetermination
+  const statusApplication = reviewApplication || (requestedRedetermination
     ? resolvedInitialApplicationData
-    : requestedPriorAuthority && resolvedInitialApplicationData && !isLateLinkedCase ? resolvedInitialApplicationData : application;
-  const isStatusApplicationAssigned = requestedRedetermination || (requestedPriorAuthority && resolvedInitialApplicationData && !isLateLinkedCase)
+    : requestedPriorAuthority && resolvedInitialApplicationData && !isLateLinkedCase ? resolvedInitialApplicationData : application);
+  const isStatusApplicationAssigned = reviewApplication ? isAssigned : requestedRedetermination || (requestedPriorAuthority && resolvedInitialApplicationData && !isLateLinkedCase)
     ? isInitialApplicationAssigned
     : isAssigned;
 
   // Convert app-history to historyEvents format for template
   let historyEvents = [];
-  if (req.session.data['v6-v5']['app-history'] && req.session.data['v6-v5']['app-history'][reference]) {
-    const totalEvents = req.session.data['v6-v5']['app-history'][reference].length;
-    historyEvents = req.session.data['v6-v5']['app-history'][reference].map((event, index) => {
+  if (req.session.data[versionKey]['app-history'] && req.session.data[versionKey]['app-history'][reference]) {
+    const totalEvents = req.session.data[versionKey]['app-history'][reference].length;
+    historyEvents = req.session.data[versionKey]['app-history'][reference].map((event, index) => {
       const action = event.action || event.title;
       const isPAEvent = action && (action.toLowerCase().includes('prior authority') || action.toLowerCase().includes('amendment') || action.toLowerCase().includes('appeal'));
       const tabAnchor = isPAEvent ? '#prior-authority' : '';
@@ -4116,7 +4138,7 @@ router.get('/application/:reference', function(req, res) {
         title: action === 'Redetermination request received'
           ? (event.redeterminationType === 'Add a proceeding' ? 'Add proceedings' : event.redeterminationType || 'Add proceedings') + ' request received'
           : action,
-        versionLink: !isLastEvent ? `/v6-v5/application/${reference}?viewVersion=${index}${tabAnchor}` : null,
+        versionLink: !isLastEvent ? `${basePath}/application/${reference}?viewVersion=${index}${tabAnchor}` : null,
         changes: event.changes || null,
         notes: event.notes || null,
         details: event.details || null,  // Pass details separately for notes
@@ -4132,8 +4154,8 @@ router.get('/application/:reference', function(req, res) {
   const isViewingPreviousVersion = viewVersion !== null && viewVersion < historyEvents.length - 1;
 
   // Get history array for reconstruction
-  const historyArray = req.session.data['v6-v5']['app-history'] && req.session.data['v6-v5']['app-history'][reference]
-    ? req.session.data['v6-v5']['app-history'][reference]
+  const historyArray = req.session.data[versionKey]['app-history'] && req.session.data[versionKey]['app-history'][reference]
+    ? req.session.data[versionKey]['app-history'][reference]
     : [];
 
   // If viewing a specific version, reconstruct the application state at that point
@@ -4156,6 +4178,7 @@ router.get('/application/:reference', function(req, res) {
     application: isViewingPreviousVersion ? versionedApplication : application,
     initialApplication: resolvedInitialApplicationData,
     priorAuthorityApplication: priorAuthorityApplicationData,
+    priorAuthorityReview: reviewApplication,
     statusApplication: statusApplication,
     hasLinkedCases: hasLinkedCases,
     linkedCases: linkedCasesForView,
@@ -4165,13 +4188,13 @@ router.get('/application/:reference', function(req, res) {
     groupedRedeterminationFlow: redeterminations.some(request => request.groupedRedeterminationFlow),
     amendmentRequestType: redeterminations[0]?.redeterminationType || 'Add proceedings',
     linkedLeadReference: linkedLeadReference,
-    applicationRoutePrefix: '/v6-v5',
+    applicationRoutePrefix: basePath,
     hasPriorAuthority: hasPriorAuthority,
     priorAuthorityType: priorAuthorityType,
     redeterminations: redeterminations,
     redeterminationAdditionalDetails: redeterminationAdditionalDetails,
     pendingRedeterminationCount: pendingRedeterminationCount,
-    sessionData: req.session.data['v6-v5'],
+    sessionData: req.session.data[versionKey],
     isAssigned: isAssigned,
     isInitialApplicationAssigned: isInitialApplicationAssigned,
     isPriorAuthorityAssigned: isPriorAuthorityAssigned,
@@ -4184,8 +4207,8 @@ router.get('/application/:reference', function(req, res) {
   });
 
   // Clear toast after rendering so it only shows once (clear on next request to this route)
-  if (req.session.data['v6-v5'] && req.session.data['v6-v5'].toast) {
-    req.session.data['v6-v5'].toast = null;
+  if (req.session.data[versionKey] && req.session.data[versionKey].toast) {
+    req.session.data[versionKey].toast = null;
   }
 
   console.log('APPLICATION REF:', application.ref, 'REFERENCE:', reference);
@@ -4219,7 +4242,7 @@ router.get('/change/:reference/:field', function(req, res) {
     reference: reference,
     field: field,
     fieldName: fieldNames[field],
-    sessionData: req.session.data['v6-v5']
+    sessionData: req.session.data[versionKey]
   });
 });
 
@@ -4229,12 +4252,12 @@ router.post('/change/:reference/:field', function(req, res) {
   const { newValue, justification } = req.body;
 
   // Save to session
-  req.session.data['v6-v5']['change-reference'] = reference;
-  req.session.data['v6-v5']['change-field'] = field;
-  req.session.data['v6-v5']['change-new-value'] = newValue;
-  req.session.data['v6-v5']['change-justification'] = justification;
+  req.session.data[versionKey]['change-reference'] = reference;
+  req.session.data[versionKey]['change-field'] = field;
+  req.session.data[versionKey]['change-new-value'] = newValue;
+  req.session.data[versionKey]['change-justification'] = justification;
 
-  res.redirect(`/v6-v5/change/${reference}/${field}/confirm`);
+  res.redirect(`${basePath}/change/${reference}/${field}/confirm`);
 });
 
 // GET /change/:reference/:field/confirm - Display confirmation page
@@ -4260,26 +4283,26 @@ router.get('/change/:reference/:field/confirm', function(req, res) {
     reference: reference,
     field: field,
     fieldName: fieldNames[field] || field,
-    sessionData: req.session.data['v6-v5']
+    sessionData: req.session.data[versionKey]
   });
 });
 
 // POST /change/:reference/:field/confirm - Confirm change and save to history
 router.post('/change/:reference/:field/confirm', function(req, res) {
   const { reference, field } = req.params;
-  const newValue = req.session.data['v6-v5']['change-new-value'];
-  const justification = req.session.data['v6-v5']['change-justification'];
+  const newValue = req.session.data[versionKey]['change-new-value'];
+  const justification = req.session.data[versionKey]['change-justification'];
 
   // Find the application
   let application = null;
-  if (req.session.data['v6-v5']['assigned-applications']) {
-    application = req.session.data['v6-v5']['assigned-applications'].find(app => app.ref === reference);
+  if (req.session.data[versionKey]['assigned-applications']) {
+    application = req.session.data[versionKey]['assigned-applications'].find(app => app.ref === reference);
   }
-  if (!application && req.session.data['v6-v5']['completed-applications']) {
-    application = req.session.data['v6-v5']['completed-applications'].find(app => app.ref === reference);
+  if (!application && req.session.data[versionKey]['completed-applications']) {
+    application = req.session.data[versionKey]['completed-applications'].find(app => app.ref === reference);
   }
-  if (!application && req.session.data['v6-v5']['open-applications']) {
-    application = req.session.data['v6-v5']['open-applications'].find(app => app.ref === reference);
+  if (!application && req.session.data[versionKey]['open-applications']) {
+    application = req.session.data[versionKey]['open-applications'].find(app => app.ref === reference);
   }
 
   // Get old value from application
@@ -4314,11 +4337,11 @@ router.post('/change/:reference/:field/confirm', function(req, res) {
   else if (field === 'child-2-dob' && application.children?.[1]) application.children[1].dob = newValue;
 
   // Add to history
-  if (!req.session.data['v6-v5']['app-history']) {
-    req.session.data['v6-v5']['app-history'] = {};
+  if (!req.session.data[versionKey]['app-history']) {
+    req.session.data[versionKey]['app-history'] = {};
   }
-  if (!req.session.data['v6-v5']['app-history'][reference]) {
-    req.session.data['v6-v5']['app-history'][reference] = [];
+  if (!req.session.data[versionKey]['app-history'][reference]) {
+    req.session.data[versionKey]['app-history'][reference] = [];
   }
 
   // Generate timestamp
@@ -4328,7 +4351,7 @@ router.post('/change/:reference/:field/confirm', function(req, res) {
   const datetime = dateStr + ' ' + timeStr;
   const caseworker = application?.caseworker || 'Mo Bradshaw';
 
-  req.session.data['v6-v5']['app-history'][reference].push({
+  req.session.data[versionKey]['app-history'][reference].push({
     timestamp: datetime,
     action: `${displayField} updated`,
     caseworker: caseworker,
@@ -4336,12 +4359,12 @@ router.post('/change/:reference/:field/confirm', function(req, res) {
   });
 
   // Clear change session data
-  delete req.session.data['v6-v5']['change-reference'];
-  delete req.session.data['v6-v5']['change-field'];
-  delete req.session.data['v6-v5']['change-new-value'];
-  delete req.session.data['v6-v5']['change-justification'];
+  delete req.session.data[versionKey]['change-reference'];
+  delete req.session.data[versionKey]['change-field'];
+  delete req.session.data[versionKey]['change-new-value'];
+  delete req.session.data[versionKey]['change-justification'];
 
-  res.redirect(`/v6-v5/application/${reference}#people`);
+  res.redirect(`${basePath}/application/${reference}#people`);
 });
 
 // =========================================================
@@ -4349,10 +4372,14 @@ router.post('/change/:reference/:field/confirm', function(req, res) {
 // =========================================================
 
 function findApplicationByReference(req, reference, isPriorAuthority) {
+  if (includePriorAuthorityReview && isPriorAuthority) {
+    const review = findReview(req.session.data[versionKey], reference);
+    if (review) return review;
+  }
   const collections = [
-    req.session.data['v6-v5']['assigned-applications'] || [],
-    req.session.data['v6-v5']['completed-applications'] || [],
-    req.session.data['v6-v5']['open-applications'] || []
+    req.session.data[versionKey]['assigned-applications'] || [],
+    req.session.data[versionKey]['completed-applications'] || [],
+    req.session.data[versionKey]['open-applications'] || []
   ];
 
   for (const collection of collections) {
@@ -4376,10 +4403,25 @@ function defaultCounselTypeForApplication(application) {
 }
 
 function updatePriorAuthorityStatusForReference(req, reference, decision) {
+  const data = req.session.data[versionKey];
+  const review = includePriorAuthorityReview ? findReview(data, reference) : null;
+  if (review) {
+    review.status = decision === 'Refuse' ? 'Refused' : 'Granted';
+    review.decisionType = decision;
+    review.decisionExplanation = data['review-decision-explanation'];
+    delete review.grantedAmount;
+    review.decisionDate = new Date().toLocaleDateString('en-GB');
+    for (const key of ['open-applications-all', 'open-applications']) {
+      if (data[key]) data[key] = data[key].filter(application => !(application.ref === reference && application.isPriorAuthorityReview));
+    }
+    data['completed-applications'].push({ ...review });
+    addHistoryEvent(req, reference, 'Prior authority review ' + review.status.toLowerCase(), review.caseworker, review.decisionExplanation);
+    return;
+  }
   const collections = [
-    req.session.data['v6-v5']['assigned-applications'] || [],
-    req.session.data['v6-v5']['completed-applications'] || [],
-    req.session.data['v6-v5']['open-applications'] || []
+    req.session.data[versionKey]['assigned-applications'] || [],
+    req.session.data[versionKey]['completed-applications'] || [],
+    req.session.data[versionKey]['open-applications'] || []
   ];
 
   const status = decision === 'Refuse' ? 'Refused' : 'Granted';
@@ -4396,24 +4438,25 @@ function updatePriorAuthorityStatusForReference(req, reference, decision) {
 }
 
 function removePriorAuthorityFromAssignedList(req, reference) {
-  const assigned = req.session.data['v6-v5']['assigned-applications'] || [];
-  req.session.data['v6-v5']['assigned-applications'] = assigned.filter(app => !(app.ref === reference && app.isPriorAuthority));
+  const assigned = req.session.data[versionKey]['assigned-applications'] || [];
+  req.session.data[versionKey]['assigned-applications'] = assigned.filter(app =>
+    !(app.ref === reference && (app.isPriorAuthority || (includePriorAuthorityReview && app.isPriorAuthorityReview))));
 }
 
 router.get('/counsel-assessment/decision', function (req, res) {
-  const reference = req.query.reference || req.session.data['v6-v5']['counsel-assessment-reference'] || '';
-  const currentReference = req.session.data['v6-v5']['counsel-assessment-reference'];
+  const reference = req.query.reference || req.session.data[versionKey]['counsel-assessment-reference'] || '';
+  const currentReference = req.session.data[versionKey]['counsel-assessment-reference'];
 
   if (reference && reference !== currentReference) {
     // Entering from application details starts a fresh decision step; do not preselect Grant.
-    delete req.session.data['v6-v5']['counsel-decision'];
-    delete req.session.data['v6-v5']['counsel-covers'];
-    delete req.session.data['v6-v5']['counsel-justification'];
-    delete req.session.data['v6-v5']['counsel-refuse-justification'];
-    delete req.session.data['v6-v5']['counsel-type-granted'];
-    delete req.session.data['v6-v5']['counsel-assessment-errors'];
-    delete req.session.data['v6-v5']['counsel-refuse-justification-errors'];
-    req.session.data['v6-v5']['counsel-assessment-reference'] = reference;
+    delete req.session.data[versionKey]['counsel-decision'];
+    delete req.session.data[versionKey]['counsel-covers'];
+    delete req.session.data[versionKey]['counsel-justification'];
+    delete req.session.data[versionKey]['counsel-refuse-justification'];
+    delete req.session.data[versionKey]['counsel-type-granted'];
+    delete req.session.data[versionKey]['counsel-assessment-errors'];
+    delete req.session.data[versionKey]['counsel-refuse-justification-errors'];
+    req.session.data[versionKey]['counsel-assessment-reference'] = reference;
   }
 
   const priorAuthorityApplication = reference
@@ -4425,23 +4468,23 @@ router.get('/counsel-assessment/decision', function (req, res) {
 
   // Do not allow a new assessment when a decision already exists.
   if (reference && priorAuthorityAlreadyDecided) {
-    res.redirect(`/v6-v5/application/${reference}?isPriorAuthority=true#prior-authority`);
+    res.redirect(`${basePath}/application/${reference}?isPriorAuthority=true#prior-authority`);
     return;
   }
 
   const defaultCounselType = defaultCounselTypeForApplication(priorAuthorityApplication);
-  req.session.data['v6-v5']['counsel-default-counsel-type'] = defaultCounselType;
+  req.session.data[versionKey]['counsel-default-counsel-type'] = defaultCounselType;
 
-  if (!req.session.data['v6-v5']['counsel-type-granted']) {
-    req.session.data['v6-v5']['counsel-type-granted'] = defaultCounselType;
+  if (!req.session.data[versionKey]['counsel-type-granted']) {
+    req.session.data[versionKey]['counsel-type-granted'] = defaultCounselType;
   }
 
-  req.session.data['v6-v5']['counsel-application-type'] = (priorAuthorityApplication && priorAuthorityApplication.priorAuthorityType)
+  req.session.data[versionKey]['counsel-application-type'] = (priorAuthorityApplication && priorAuthorityApplication.priorAuthorityType)
     ? `Prior authority - ${priorAuthorityApplication.priorAuthorityType}`
     : 'Prior authority - Counsel';
 
-  const errors = req.session.data['v6-v5']['counsel-assessment-errors'] || null;
-  delete req.session.data['v6-v5']['counsel-assessment-errors'];
+  const errors = req.session.data[versionKey]['counsel-assessment-errors'] || null;
+  delete req.session.data[versionKey]['counsel-assessment-errors'];
 
   res.render('v6-v5/counsel-assessment/decision.njk', {
     pageTitle: 'Make your decision - Prior Authority',
@@ -4460,31 +4503,31 @@ router.post('/counsel-assessment/decision-handler', function (req, res) {
   }
 
   if (Object.keys(errors).length > 0) {
-    req.session.data['v6-v5']['counsel-assessment-errors'] = errors;
-    res.redirect('/v6-v5/counsel-assessment/decision');
+    req.session.data[versionKey]['counsel-assessment-errors'] = errors;
+    res.redirect(basePath + '/counsel-assessment/decision');
     return;
   }
 
   // Counsel type should always resolve to a value (selected or pre-selected default).
-  if (!req.session.data['v6-v5']['counsel-type-granted']) {
-    req.session.data['v6-v5']['counsel-type-granted'] = req.session.data['v6-v5']['counsel-default-counsel-type'] || "King's Counsel";
+  if (!req.session.data[versionKey]['counsel-type-granted']) {
+    req.session.data[versionKey]['counsel-type-granted'] = req.session.data[versionKey]['counsel-default-counsel-type'] || "King's Counsel";
   }
 
   if (decision === 'Refuse') {
-    res.redirect('/v6-v5/counsel-assessment/refuse-justification');
+    res.redirect(basePath + '/counsel-assessment/refuse-justification');
     return;
   }
 
-  res.redirect('/v6-v5/counsel-assessment/what-it-covers');
+  res.redirect(basePath + '/counsel-assessment/what-it-covers');
 });
 
 router.get('/counsel-assessment/refuse-justification', function (req, res) {
-  const errors = req.session.data['v6-v5']['counsel-refuse-justification-errors'] || null;
-  delete req.session.data['v6-v5']['counsel-refuse-justification-errors'];
+  const errors = req.session.data[versionKey]['counsel-refuse-justification-errors'] || null;
+  delete req.session.data[versionKey]['counsel-refuse-justification-errors'];
 
   res.render('v6-v5/counsel-assessment/refuse-justification.njk', {
     pageTitle: 'Why are you refusing this request? - Prior Authority',
-    reference: req.session.data['v6-v5']['counsel-assessment-reference'] || '',
+    reference: req.session.data[versionKey]['counsel-assessment-reference'] || '',
     errors: errors
   });
 });
@@ -4498,39 +4541,39 @@ router.post('/counsel-assessment/refuse-justification-handler', function (req, r
   }
 
   if (Object.keys(errors).length > 0) {
-    req.session.data['v6-v5']['counsel-refuse-justification-errors'] = errors;
-    res.redirect('/v6-v5/counsel-assessment/refuse-justification');
+    req.session.data[versionKey]['counsel-refuse-justification-errors'] = errors;
+    res.redirect(basePath + '/counsel-assessment/refuse-justification');
     return;
   }
 
-  req.session.data['v6-v5']['counsel-refuse-justification'] = justification;
-  res.redirect('/v6-v5/counsel-assessment/check-your-answers');
+  req.session.data[versionKey]['counsel-refuse-justification'] = justification;
+  res.redirect(basePath + '/counsel-assessment/check-your-answers');
 });
 
 router.get('/counsel-assessment/what-it-covers', function (req, res) {
   res.render('v6-v5/counsel-assessment/what-it-covers.njk', {
     pageTitle: 'What does this application cover? - Prior Authority',
-    reference: req.session.data['v6-v5']['counsel-assessment-reference'] || ''
+    reference: req.session.data[versionKey]['counsel-assessment-reference'] || ''
   });
 });
 
 router.post('/counsel-assessment/covers-handler', function (req, res) {
-  res.redirect('/v6-v5/counsel-assessment/check-your-answers');
+  res.redirect(basePath + '/counsel-assessment/check-your-answers');
 });
 
 router.get('/counsel-assessment/check-your-answers', function (req, res) {
   res.render('v6-v5/counsel-assessment/check-your-answers.njk', {
     pageTitle: 'Check your answers - Prior Authority',
-    reference: req.session.data['v6-v5']['counsel-assessment-reference'] || ''
+    reference: req.session.data[versionKey]['counsel-assessment-reference'] || ''
   });
 });
 
 router.post('/counsel-assessment/submit-assessment', function (req, res) {
-  const reference = req.session.data['v6-v5']['counsel-assessment-reference'];
-  const decision = req.session.data['v6-v5']['counsel-decision'];
+  const reference = req.session.data[versionKey]['counsel-assessment-reference'];
+  const decision = req.session.data[versionKey]['counsel-decision'];
 
   if (!decision) {
-    res.redirect(`/v6-v5/counsel-assessment/decision?reference=${reference || ''}`);
+    res.redirect(`${basePath}/counsel-assessment/decision?reference=${reference || ''}`);
     return;
   }
 
@@ -4538,13 +4581,13 @@ router.post('/counsel-assessment/submit-assessment', function (req, res) {
     updatePriorAuthorityStatusForReference(req, reference, decision);
     removePriorAuthorityFromAssignedList(req, reference);
   }
-  res.redirect('/v6-v5/counsel-assessment/confirmation');
+  res.redirect(basePath + '/counsel-assessment/confirmation');
 });
 
 router.get('/counsel-assessment/confirmation', function (req, res) {
   res.render('v6-v5/counsel-assessment/confirmation.njk', {
     pageTitle: 'Assessment for prior authority completed - Prior Authority',
-    reference: req.session.data['v6-v5']['counsel-assessment-reference'] || 'CRM4-Counsel-123'
+    reference: req.session.data[versionKey]['counsel-assessment-reference'] || 'CRM4-Counsel-123'
   });
 });
 
@@ -4634,28 +4677,29 @@ function postcodeForExpertLocation(location, priorAuthorityType) {
 }
 
 router.get('/expert-assessment/decision', function (req, res) {
-  const reference = req.query.reference || req.session.data['v6-v5']['expert-assessment-reference'] || '';
-  const currentReference = req.session.data['v6-v5']['expert-assessment-reference'];
+  const reference = req.query.reference || req.session.data[versionKey]['expert-assessment-reference'] || '';
+  const currentReference = req.session.data[versionKey]['expert-assessment-reference'];
 
   if (reference && reference !== currentReference) {
     // Starting from the details page resets this flow.
-    delete req.session.data['v6-v5']['expert-decision'];
-    delete req.session.data['v6-v5']['expert-justification'];
-    delete req.session.data['v6-v5']['expert-refuse-justification'];
-    delete req.session.data['v6-v5']['expert-amount-decision'];
-    delete req.session.data['v6-v5']['expert-new-amount'];
-    delete req.session.data['v6-v5']['expert-new-name'];
-    delete req.session.data['v6-v5']['expert-new-type'];
-    delete req.session.data['v6-v5']['expert-new-location'];
-    delete req.session.data['v6-v5']['expert-new-rate'];
-    delete req.session.data['v6-v5']['expert-new-hours'];
-    delete req.session.data['v6-v5']['expert-new-minutes'];
-    delete req.session.data['v6-v5']['expert-new-total-amount'];
-    delete req.session.data['v6-v5']['expert-assessment-errors'];
-    delete req.session.data['v6-v5']['expert-refuse-justification-errors'];
-    delete req.session.data['v6-v5']['expert-assessment-amount-errors'];
-    delete req.session.data['v6-v5']['expert-assessment-new-amount-errors'];
-    req.session.data['v6-v5']['expert-assessment-reference'] = reference;
+    delete req.session.data[versionKey]['expert-decision'];
+    delete req.session.data[versionKey]['expert-justification'];
+    delete req.session.data[versionKey]['expert-refuse-justification'];
+    delete req.session.data[versionKey]['expert-amount-decision'];
+    delete req.session.data[versionKey]['expert-new-amount'];
+    delete req.session.data[versionKey]['expert-new-name'];
+    delete req.session.data[versionKey]['expert-new-type'];
+    delete req.session.data[versionKey]['expert-new-location'];
+    delete req.session.data[versionKey]['expert-new-rate'];
+    delete req.session.data[versionKey]['expert-new-hours'];
+    delete req.session.data[versionKey]['expert-new-minutes'];
+    delete req.session.data[versionKey]['expert-new-total-amount'];
+    delete req.session.data[versionKey]['expert-assessment-errors'];
+    delete req.session.data[versionKey]['review-decision-explanation'];
+    delete req.session.data[versionKey]['expert-refuse-justification-errors'];
+    delete req.session.data[versionKey]['expert-assessment-amount-errors'];
+    delete req.session.data[versionKey]['expert-assessment-new-amount-errors'];
+    req.session.data[versionKey]['expert-assessment-reference'] = reference;
   }
 
   const priorAuthorityApplication = reference
@@ -4666,61 +4710,74 @@ router.get('/expert-assessment/decision', function (req, res) {
     (priorAuthorityApplication.status === 'Granted' || priorAuthorityApplication.status === 'Refused');
 
   if (reference && priorAuthorityAlreadyDecided) {
-    res.redirect(`/v6-v5/application/${reference}?isPriorAuthority=true#prior-authority`);
+    res.redirect(`${basePath}/application/${reference}?isPriorAuthority=true#prior-authority`);
     return;
   }
 
   const expertDetails = expertDetailsForApplication(priorAuthorityApplication);
 
-  req.session.data['v6-v5']['expert-application-type'] = (priorAuthorityApplication && priorAuthorityApplication.priorAuthorityType)
+  req.session.data[versionKey]['expert-application-type'] = (priorAuthorityApplication && priorAuthorityApplication.priorAuthorityType)
     ? `Prior authority - ${priorAuthorityApplication.priorAuthorityType}`
     : 'Prior authority - Expert';
-  req.session.data['v6-v5']['expert-request-type'] = expertDetails.requestType;
-  req.session.data['v6-v5']['expert-default-name'] = expertDetails.name;
-  req.session.data['v6-v5']['expert-default-type'] = expertDetails.type;
-  req.session.data['v6-v5']['expert-default-location'] = postcodeForExpertLocation(expertDetails.location, priorAuthorityApplication && priorAuthorityApplication.priorAuthorityType);
-  req.session.data['v6-v5']['expert-default-rate'] = expertDetails.rate;
-  req.session.data['v6-v5']['expert-default-hours'] = expertDetails.hours;
-  req.session.data['v6-v5']['expert-default-minutes'] = expertDetails.minutes;
-  req.session.data['v6-v5']['expert-requested-amount'] = expertDetails.requestedAmount;
+  req.session.data[versionKey]['expert-request-type'] = expertDetails.requestType;
+  req.session.data[versionKey]['expert-default-name'] = expertDetails.name;
+  req.session.data[versionKey]['expert-default-type'] = expertDetails.type;
+  req.session.data[versionKey]['expert-default-location'] = postcodeForExpertLocation(expertDetails.location, priorAuthorityApplication && priorAuthorityApplication.priorAuthorityType);
+  req.session.data[versionKey]['expert-default-rate'] = expertDetails.rate;
+  req.session.data[versionKey]['expert-default-hours'] = expertDetails.hours;
+  req.session.data[versionKey]['expert-default-minutes'] = expertDetails.minutes;
+  req.session.data[versionKey]['expert-requested-amount'] = expertDetails.requestedAmount;
 
-  const errors = req.session.data['v6-v5']['expert-assessment-errors'] || null;
-  delete req.session.data['v6-v5']['expert-assessment-errors'];
+  const errors = req.session.data[versionKey]['expert-assessment-errors'] || null;
+  delete req.session.data[versionKey]['expert-assessment-errors'];
 
   res.render('v6-v5/expert-assessment/decision.njk', {
     pageTitle: 'Make a decision - Prior Authority',
     reference: reference,
+    priorAuthorityReview: priorAuthorityApplication && priorAuthorityApplication.isPriorAuthorityReview ? priorAuthorityApplication : null,
     errors: errors
   });
 });
 
 router.post('/expert-assessment/decision-handler', function (req, res) {
   const decision = req.body['expert-decision'];
+  const data = req.session.data[versionKey];
+  const review = includePriorAuthorityReview ? findReview(data, data['expert-assessment-reference']) : null;
+  if (review) {
+    const explanation = req.body['review-decision-explanation'];
+    const errors = validateReviewDecision(decision, explanation);
+    if (Object.keys(errors).length) {
+      data['expert-assessment-errors'] = errors;
+      return res.redirect(basePath + '/expert-assessment/decision');
+    }
+    data['review-decision-explanation'] = explanation.trim();
+    return res.redirect(basePath + '/expert-assessment/check-your-answers');
+  }
 
   const errors = {};
   if (!decision) errors.decision = 'Select grant or refuse to continue';
 
   if (Object.keys(errors).length > 0) {
-    req.session.data['v6-v5']['expert-assessment-errors'] = errors;
-    res.redirect('/v6-v5/expert-assessment/decision');
+    req.session.data[versionKey]['expert-assessment-errors'] = errors;
+    res.redirect(basePath + '/expert-assessment/decision');
     return;
   }
 
   if (decision === 'Refuse') {
-    res.redirect('/v6-v5/expert-assessment/refuse-justification');
+    res.redirect(basePath + '/expert-assessment/refuse-justification');
     return;
   }
 
-  res.redirect('/v6-v5/expert-assessment/amount');
+  res.redirect(basePath + '/expert-assessment/amount');
 });
 
 router.get('/expert-assessment/refuse-justification', function (req, res) {
-  const errors = req.session.data['v6-v5']['expert-refuse-justification-errors'] || null;
-  delete req.session.data['v6-v5']['expert-refuse-justification-errors'];
+  const errors = req.session.data[versionKey]['expert-refuse-justification-errors'] || null;
+  delete req.session.data[versionKey]['expert-refuse-justification-errors'];
 
   res.render('v6-v5/expert-assessment/refuse-justification.njk', {
     pageTitle: 'Why are you refusing this request? - Prior Authority',
-    reference: req.session.data['v6-v5']['expert-assessment-reference'] || '',
+    reference: req.session.data[versionKey]['expert-assessment-reference'] || '',
     errors: errors
   });
 });
@@ -4734,23 +4791,23 @@ router.post('/expert-assessment/refuse-justification-handler', function (req, re
   }
 
   if (Object.keys(errors).length > 0) {
-    req.session.data['v6-v5']['expert-refuse-justification-errors'] = errors;
-    res.redirect('/v6-v5/expert-assessment/refuse-justification');
+    req.session.data[versionKey]['expert-refuse-justification-errors'] = errors;
+    res.redirect(basePath + '/expert-assessment/refuse-justification');
     return;
   }
 
-  req.session.data['v6-v5']['expert-refuse-justification'] = justification;
-  res.redirect('/v6-v5/expert-assessment/check-your-answers');
+  req.session.data[versionKey]['expert-refuse-justification'] = justification;
+  res.redirect(basePath + '/expert-assessment/check-your-answers');
 });
 
 router.get('/expert-assessment/amount', function (req, res) {
-  const errors = req.session.data['v6-v5']['expert-assessment-amount-errors'] || null;
-  delete req.session.data['v6-v5']['expert-assessment-amount-errors'];
+  const errors = req.session.data[versionKey]['expert-assessment-amount-errors'] || null;
+  delete req.session.data[versionKey]['expert-assessment-amount-errors'];
 
   res.render('v6-v5/expert-assessment/amount.njk', {
     pageTitle: 'Make a decision - Prior Authority',
-    reference: req.session.data['v6-v5']['expert-assessment-reference'] || '',
-    requestedAmount: formatCurrencyGBP(req.session.data['v6-v5']['expert-requested-amount']),
+    reference: req.session.data[versionKey]['expert-assessment-reference'] || '',
+    requestedAmount: formatCurrencyGBP(req.session.data[versionKey]['expert-requested-amount']),
     errors: errors
   });
 });
@@ -4764,51 +4821,51 @@ router.post('/expert-assessment/amount-handler', function (req, res) {
   if (!justification) errors.justification = 'Enter justification';
 
   if (Object.keys(errors).length > 0) {
-    req.session.data['v6-v5']['expert-assessment-amount-errors'] = errors;
-    res.redirect('/v6-v5/expert-assessment/amount');
+    req.session.data[versionKey]['expert-assessment-amount-errors'] = errors;
+    res.redirect(basePath + '/expert-assessment/amount');
     return;
   }
 
-  req.session.data['v6-v5']['expert-justification'] = justification;
+  req.session.data[versionKey]['expert-justification'] = justification;
 
   if (amountDecision === 'new') {
-    req.session.data['v6-v5']['expert-new-name'] = (req.body['expert-new-name'] || '').trim() || req.session.data['v6-v5']['expert-default-name'] || 'Dr Andrew Wilson';
-    req.session.data['v6-v5']['expert-new-type'] = (req.body['expert-new-type'] || '').trim() || req.session.data['v6-v5']['expert-default-type'] || 'Medical examiner';
-    req.session.data['v6-v5']['expert-new-location'] = (req.body['expert-new-location'] || '').trim() || req.session.data['v6-v5']['expert-default-location'] || 'B1 1AA';
-    req.session.data['v6-v5']['expert-new-rate'] = (req.body['expert-new-rate'] || '').trim() || req.session.data['v6-v5']['expert-default-rate'] || '95.00';
-    req.session.data['v6-v5']['expert-new-hours'] = (req.body['expert-new-hours'] || '').trim() || req.session.data['v6-v5']['expert-default-hours'] || '50';
-    req.session.data['v6-v5']['expert-new-minutes'] = (req.body['expert-new-minutes'] || '').trim() || req.session.data['v6-v5']['expert-default-minutes'] || '00';
+    req.session.data[versionKey]['expert-new-name'] = (req.body['expert-new-name'] || '').trim() || req.session.data[versionKey]['expert-default-name'] || 'Dr Andrew Wilson';
+    req.session.data[versionKey]['expert-new-type'] = (req.body['expert-new-type'] || '').trim() || req.session.data[versionKey]['expert-default-type'] || 'Medical examiner';
+    req.session.data[versionKey]['expert-new-location'] = (req.body['expert-new-location'] || '').trim() || req.session.data[versionKey]['expert-default-location'] || 'B1 1AA';
+    req.session.data[versionKey]['expert-new-rate'] = (req.body['expert-new-rate'] || '').trim() || req.session.data[versionKey]['expert-default-rate'] || '95.00';
+    req.session.data[versionKey]['expert-new-hours'] = (req.body['expert-new-hours'] || '').trim() || req.session.data[versionKey]['expert-default-hours'] || '50';
+    req.session.data[versionKey]['expert-new-minutes'] = (req.body['expert-new-minutes'] || '').trim() || req.session.data[versionKey]['expert-default-minutes'] || '00';
 
     const rawTotalAmount = (req.body['expert-new-total-amount'] || '').trim();
-    req.session.data['v6-v5']['expert-new-total-amount'] = rawTotalAmount;
+    req.session.data[versionKey]['expert-new-total-amount'] = rawTotalAmount;
 
     const normalized = rawTotalAmount.replace(/[£,\s]/g, '');
     const parsed = Number(normalized);
-    req.session.data['v6-v5']['expert-new-amount'] = Number.isFinite(parsed) && parsed > 0
+    req.session.data[versionKey]['expert-new-amount'] = Number.isFinite(parsed) && parsed > 0
       ? parsed.toFixed(2)
-      : req.session.data['v6-v5']['expert-requested-amount'];
+      : req.session.data[versionKey]['expert-requested-amount'];
   } else {
-    delete req.session.data['v6-v5']['expert-new-name'];
-    delete req.session.data['v6-v5']['expert-new-type'];
-    delete req.session.data['v6-v5']['expert-new-location'];
-    delete req.session.data['v6-v5']['expert-new-rate'];
-    delete req.session.data['v6-v5']['expert-new-hours'];
-    delete req.session.data['v6-v5']['expert-new-minutes'];
-    delete req.session.data['v6-v5']['expert-new-total-amount'];
-    delete req.session.data['v6-v5']['expert-new-amount'];
+    delete req.session.data[versionKey]['expert-new-name'];
+    delete req.session.data[versionKey]['expert-new-type'];
+    delete req.session.data[versionKey]['expert-new-location'];
+    delete req.session.data[versionKey]['expert-new-rate'];
+    delete req.session.data[versionKey]['expert-new-hours'];
+    delete req.session.data[versionKey]['expert-new-minutes'];
+    delete req.session.data[versionKey]['expert-new-total-amount'];
+    delete req.session.data[versionKey]['expert-new-amount'];
   }
 
-  res.redirect('/v6-v5/expert-assessment/check-your-answers');
+  res.redirect(basePath + '/expert-assessment/check-your-answers');
 });
 
 router.get('/expert-assessment/new-amount', function (req, res) {
-  const errors = req.session.data['v6-v5']['expert-assessment-new-amount-errors'] || null;
-  delete req.session.data['v6-v5']['expert-assessment-new-amount-errors'];
+  const errors = req.session.data[versionKey]['expert-assessment-new-amount-errors'] || null;
+  delete req.session.data[versionKey]['expert-assessment-new-amount-errors'];
 
   res.render('v6-v5/expert-assessment/new-amount.njk', {
     pageTitle: 'Make a decision - Prior Authority',
-    reference: req.session.data['v6-v5']['expert-assessment-reference'] || '',
-    requestedAmount: formatCurrencyGBP(req.session.data['v6-v5']['expert-requested-amount']),
+    reference: req.session.data[versionKey]['expert-assessment-reference'] || '',
+    requestedAmount: formatCurrencyGBP(req.session.data[versionKey]['expert-requested-amount']),
     errors: errors
   });
 });
@@ -4819,41 +4876,63 @@ router.post('/expert-assessment/new-amount-handler', function (req, res) {
   const parsed = Number(normalized);
 
   if (!normalized || !Number.isFinite(parsed) || parsed <= 0) {
-    req.session.data['v6-v5']['expert-assessment-new-amount-errors'] = {
+    req.session.data[versionKey]['expert-assessment-new-amount-errors'] = {
       newAmount: 'Enter a valid new amount'
     };
-    res.redirect('/v6-v5/expert-assessment/new-amount');
+    res.redirect(basePath + '/expert-assessment/new-amount');
     return;
   }
 
-  req.session.data['v6-v5']['expert-new-amount'] = parsed.toFixed(2);
-  res.redirect('/v6-v5/expert-assessment/check-your-answers');
+  req.session.data[versionKey]['expert-new-amount'] = parsed.toFixed(2);
+  res.redirect(basePath + '/expert-assessment/check-your-answers');
 });
 
 router.get('/expert-assessment/check-your-answers', function (req, res) {
-  const requestedAmount = req.session.data['v6-v5']['expert-requested-amount'];
-  const newAmount = req.session.data['v6-v5']['expert-new-amount'];
-  const amountDecision = req.session.data['v6-v5']['expert-amount-decision'];
+  const data = req.session.data[versionKey];
+  const review = includePriorAuthorityReview ? findReview(data, data['expert-assessment-reference']) : null;
+  if (review) {
+    const errors = validateReviewDecision(data['expert-decision'], data['review-decision-explanation']);
+    if (Object.keys(errors).length) {
+      data['expert-assessment-errors'] = errors;
+      return res.redirect(basePath + '/expert-assessment/decision');
+    }
+    return res.render('v6-v6/review-check-your-answers.njk', {
+      reference: review.ref,
+      priorAuthorityReview: review
+    });
+  }
+  const requestedAmount = req.session.data[versionKey]['expert-requested-amount'];
+  const newAmount = req.session.data[versionKey]['expert-new-amount'];
+  const amountDecision = req.session.data[versionKey]['expert-amount-decision'];
 
   let grantedAmount = null;
-  if (req.session.data['v6-v5']['expert-decision'] === 'Grant') {
+  if (req.session.data[versionKey]['expert-decision'] === 'Grant') {
     grantedAmount = amountDecision === 'new' ? newAmount : requestedAmount;
   }
 
   res.render('v6-v5/expert-assessment/check-your-answers.njk', {
     pageTitle: 'Check your answers - Prior Authority',
-    reference: req.session.data['v6-v5']['expert-assessment-reference'] || '',
+    reference: req.session.data[versionKey]['expert-assessment-reference'] || '',
     requestedAmount: formatCurrencyGBP(requestedAmount),
     grantedAmount: formatCurrencyGBP(grantedAmount)
   });
 });
 
 router.post('/expert-assessment/submit-assessment', function (req, res) {
-  const reference = req.session.data['v6-v5']['expert-assessment-reference'];
-  const decision = req.session.data['v6-v5']['expert-decision'];
+  const reference = req.session.data[versionKey]['expert-assessment-reference'];
+  const decision = req.session.data[versionKey]['expert-decision'];
+  const data = req.session.data[versionKey];
+  const review = includePriorAuthorityReview ? findReview(data, reference) : null;
+  if (review) {
+    const errors = validateReviewDecision(decision, data['review-decision-explanation']);
+    if (Object.keys(errors).length) {
+      data['expert-assessment-errors'] = errors;
+      return res.redirect(basePath + '/expert-assessment/decision');
+    }
+  }
 
   if (!decision) {
-    res.redirect(`/v6-v5/expert-assessment/decision?reference=${reference || ''}`);
+    res.redirect(`${basePath}/expert-assessment/decision?reference=${reference || ''}`);
     return;
   }
 
@@ -4862,15 +4941,27 @@ router.post('/expert-assessment/submit-assessment', function (req, res) {
     removePriorAuthorityFromAssignedList(req, reference);
   }
 
-  res.redirect('/v6-v5/expert-assessment/confirmation');
+  res.redirect(basePath + '/expert-assessment/confirmation');
 });
 
 router.get('/expert-assessment/confirmation', function (req, res) {
+  const data = req.session.data[versionKey];
+  const review = includePriorAuthorityReview ? findReview(data, data['expert-assessment-reference']) : null;
+  if (review) {
+    if (!review.decisionType) return res.redirect(basePath + '/expert-assessment/decision?reference=' + encodeURIComponent(review.ref));
+    return res.render('v6-v6/review-confirmation.njk', {
+      reference: review.ref,
+      priorAuthorityReview: review
+    });
+  }
   res.render('v6-v5/expert-assessment/confirmation.njk', {
     pageTitle: 'Assessment for prior authority completed - Prior Authority',
-    reference: req.session.data['v6-v5']['expert-assessment-reference'] || 'CRM4-Expert-123'
+    reference: req.session.data[versionKey]['expert-assessment-reference'] || 'CRM4-Expert-123'
   });
 });
 
 
-module.exports = router
+return router
+}
+
+module.exports = createRouter

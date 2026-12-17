@@ -19,9 +19,12 @@ document.addEventListener('DOMContentLoaded', () => {
       'Could not assign ' + [...failures.values()].join(', ') + ' to your list. Try again.', false);
   }
 
-  const queue = createAssignmentQueue(async ({ reference, isPriorAuthority, link }) => {
+  const queue = createAssignmentQueue(async ({ reference, isPriorAuthority, isRedetermination, link }) => {
     try {
-      const response = await fetch('/v6/add-application/' + encodeURIComponent(reference) + '?isPriorAuthority=' + isPriorAuthority, {
+      const url = isRedetermination
+        ? '/v6/proceedings/add-application/' + encodeURIComponent(reference) + '?isRedetermination=true'
+        : '/v6/add-application/' + encodeURIComponent(reference) + '?isPriorAuthority=' + isPriorAuthority;
+      const response = await fetch(url, {
         headers: { 'X-Requested-With': 'XMLHttpRequest' }
       });
       if (!response.ok) throw new Error('Assignment failed with status ' + response.status);
@@ -54,7 +57,8 @@ document.addEventListener('DOMContentLoaded', () => {
       link.setAttribute('aria-disabled', 'true');
       const reference = link.getAttribute('data-ref');
       const isPriorAuthority = link.getAttribute('data-is-prior-authority') === 'true';
-      queue.enqueue({ reference, isPriorAuthority, link }).catch(() => {});
+      const isRedetermination = link.getAttribute('data-is-redetermination') === 'true';
+      queue.enqueue({ reference, isPriorAuthority, isRedetermination, link }).catch(() => {});
     });
   });
 

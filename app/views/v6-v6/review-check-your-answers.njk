@@ -1,0 +1,64 @@
+{% extends "v6-v5/expert-assessment/decision.njk" %}
+
+{% block pageTitle %}Check your answers - Prior authority review - GOV.UK{% endblock %}
+
+{% block beforeContent %}
+  {{ govukPhaseBanner({
+    tag: { text: "Beta" },
+    html: 'This is a new service – your <a class="govuk-link" href="#">feedback</a> will help us to improve it.'
+  }) }}
+  {{ govukBackLink({
+    text: "Back to application",
+    href: journeyBase ~ "/application/" ~ reference ~ "#prior-authority"
+  }) }}
+{% endblock %}
+
+{% block content %}
+  <div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+      <span class="govuk-caption-m">Application reference</span>
+      <p class="govuk-body-l">{{ reference }}</p>
+      <h1 class="govuk-heading-l">Check your answers</h1>
+
+      {% set reviewedDecisionHtml %}
+        {% include "v6-v6/review-decision-summary.njk" %}
+      {% endset %}
+      {{ govukSummaryList({
+        card: {
+          title: { text: "Prior authority review" },
+          actions: {
+            items: [{
+              text: "Change",
+              href: journeyBase ~ "/expert-assessment/decision?reference=" ~ reference,
+              visuallyHiddenText: "prior authority review decision"
+            }]
+          }
+        },
+        rows: [
+          {
+            key: { text: "Decision" },
+            value: { text: data['expert-decision'] }
+          },
+          {
+            key: { text: "Reason for review" },
+            value: { text: priorAuthorityReview.reviewDetails.reason }
+          },
+          {
+            key: { text: "Decision being reviewed" },
+            value: { html: reviewedDecisionHtml }
+          },
+          {
+            key: { text: "Decision reason" },
+            value: { text: data['review-decision-explanation'] }
+          }
+        ]
+      }) }}
+
+      <form method="post" action="{{ journeyBase }}/expert-assessment/submit-assessment" novalidate>
+        {{ govukButton({ text: "Submit decision" }) }}
+      </form>
+    </div>
+  </div>
+{% endblock %}
+
+{% block pageScripts %}{% endblock %}

@@ -18,7 +18,7 @@
         text: "joann.barton@law.com"
       },
       {
-        href: '/v6-v5/sign-out',
+        href: journeyBase ~ '/sign-out',
         text: "Sign out"
       }
     ]
@@ -33,15 +33,15 @@
       },
       {
         text: 'Open applications',
-        href: '/v6-v5/open-applications'
+        href: journeyBase ~ '/open-applications'
       },
       {
         text: 'Your list',
-        href: '/v6-v5/yourlist'
+        href: journeyBase ~ '/yourlist'
       },
       {
         text: 'Search',
-        href: '/v6-v5/search'
+        href: journeyBase ~ '/search'
       }
     ]
   }) }}
@@ -60,8 +60,8 @@
 
     <h1 class="govuk-heading-l">Check your answers</h1>
 
-    {% set decisionHref = "/v6-v5/expert-assessment/decision" %}
-    {% set amountHref = "/v6-v5/expert-assessment/amount" %}
+    {% set decisionHref = journeyBase ~ "/expert-assessment/decision" %}
+    {% set amountHref = journeyBase ~ "/expert-assessment/amount" %}
     {% if reference %}
       {% set decisionHref = decisionHref + "?reference=" + reference %}
       {% set amountHref = amountHref + "?reference=" + reference %}
@@ -312,7 +312,7 @@
       </div>
     {% endif %}
 
-    <form action="/v6-v5/expert-assessment/submit-assessment" method="post" novalidate>
+    <form action="{{ journeyBase }}/expert-assessment/submit-assessment" method="post" novalidate>
       {{ govukButton({
         text: "Confirm and submit"
       }) }}

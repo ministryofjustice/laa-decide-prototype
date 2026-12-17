@@ -1,0 +1,34 @@
+{% extends "v6-v5/expert-assessment/decision.njk" %}
+{% from "govuk/components/panel/macro.njk" import govukPanel %}
+
+{% block pageTitle %}Assessment complete - Prior authority review - GOV.UK{% endblock %}
+
+{% block beforeContent %}
+  {{ govukPhaseBanner({
+    tag: { text: "Beta" },
+    html: 'This is a new service – your <a class="govuk-link" href="#">feedback</a> will help us to improve it.'
+  }) }}
+  {{ govukBackLink({
+    text: "Back to open applications",
+    href: journeyBase ~ "/open-applications"
+  }) }}
+{% endblock %}
+
+{% block content %}
+  <div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+      {{ govukPanel({
+        titleText: "Assessment complete",
+        html: "Reference number:<br><strong>" ~ reference ~ "</strong>"
+      }) }}
+      <h2 class="govuk-heading-m">What happens next</h2>
+      <p class="govuk-body">We've saved your decision and it has been sent to the provider.</p>
+      <div class="govuk-button-group">
+        {{ govukButton({ text: "View your list", href: journeyBase ~ "/yourlist" }) }}
+        <a class="govuk-link" href="{{ journeyBase }}/application/{{ reference }}#application-history">Add internal note</a>
+      </div>
+    </div>
+  </div>
+{% endblock %}
+
+{% block pageScripts %}{% endblock %}

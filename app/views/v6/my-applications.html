@@ -117,7 +117,7 @@
             {% for app in applications %}
               <tr class="govuk-table__row">
                 <td class="govuk-table__cell">
-                  <a href="/v6/application/{{ app.ref }}{% if app.isPriorAuthority %}?isPriorAuthority=true#prior-authority{% endif %}" class="govuk-link">
+                  <a href="{% if app.isRedetermination %}/v6/proceedings/application/{{ app.ref }}?isRedetermination=true&redeterminationIndex={{ app.redeterminationOrder }}{% else %}/v6/application/{{ app.ref }}{% if app.isPriorAuthority %}?isPriorAuthority=true#prior-authority{% endif %}{% endif %}" class="govuk-link">
                     {{ app.ref }}
                   </a>
                 </td>
@@ -125,7 +125,9 @@
                   {{ app.submitted }}
                 </td>
                 <td class="govuk-table__cell">
-                  {% if app.isPriorAuthority %}
+                  {% if app.isRedetermination %}
+                    <strong>Add proceedings</strong>
+                  {% elif app.isPriorAuthority %}
                     Prior authority<br><strong>{{ app.priorAuthorityType }}</strong>
                   {% else %}
                     {{ app.type }}

@@ -27,7 +27,7 @@
         text: "jonaan.barton@law.com"
       },
       {
-        href: '/v6-v5/sign-out',
+        href: journeyBase ~ '/sign-out',
         text: "Sign out"
       }
     ]
@@ -42,15 +42,15 @@
       },
       {
         text: 'Open applications',
-        href: '/v6-v5/open-applications'
+        href: journeyBase ~ '/open-applications'
       },
       {
         text: 'Your list',
-        href: '/v6-v5/yourlist'
+        href: journeyBase ~ '/yourlist'
       },
       {
         text: 'Search',
-        href: '/v6-v5/search',
+        href: journeyBase ~ '/search',
         active: true
       }
     ]
@@ -77,7 +77,7 @@
       <h1 class="govuk-heading-xl govuk-!-margin-bottom-4">Search for a case</h1>
       <p class="govuk-body govuk-!-margin-bottom-6" style="color: #505a5f;">You must complete at least one field to search.</p>
 
-      <form action="/v6-v5/search" method="GET">
+      <form action="{{ journeyBase }}/search" method="GET">
         <div class="govuk-!-padding-6" style="background-color: #f3f2f1;">
 
           {{ govukInput({
@@ -151,7 +151,7 @@
             {{ govukButton({
               text: "Search"
             }) }}
-            <a class="govuk-link" href="/v6-v5/search">Clear</a>
+            <a class="govuk-link" href="{{ journeyBase }}/search">Clear</a>
           </div>
 
         </div>
@@ -177,7 +177,7 @@
             <tbody class="govuk-table__body">
               {% for row in results %}
                 <tr class="govuk-table__row">
-                  <td class="govuk-table__cell"><a href="/v6-v5/application/{{ row.ref }}{% if row.isRedetermination %}?isRedetermination=true&amp;redeterminationIndex={{ row.redeterminationIndex }}{% endif %}" class="govuk-link">{{ row.ref }}</a></td>
+                  <td class="govuk-table__cell"><a href="{{ journeyBase }}/application/{{ row.ref }}{% if row.isRedetermination %}?isRedetermination=true&amp;redeterminationIndex={{ row.redeterminationIndex }}{% endif %}" class="govuk-link">{{ row.ref }}</a></td>
                   <td class="govuk-table__cell">{{ row.firstName }}</td>
                   <td class="govuk-table__cell">{{ row.lastName }}</td>
                   <td class="govuk-table__cell">{{ row.dob }}</td>

@@ -15,13 +15,13 @@
 {% block pageTitle %}Make a decision{% endblock %}
 
 {% block header %}
-  {{ govukHeader({ homepageUrl: "#", productName: "Legal Aid Agency", navigationClasses: "govuk-header__navigation--end", navigation: [{ href: "#", text: "joann.barton@justice.gov.uk" }, { href: "/v6-v5/sign-out", text: "Sign out" }] }) }}
-  {{ mojPrimaryNavigation({ label: "Primary navigation", items: [{ text: "Decide if an applicant can get legal aid", href: "#" }, { text: "Open applications", href: "/v6-v5/open-applications" }, { text: "Your list", href: "/v6-v5/yourlist" }, { text: "Search", href: "/v6-v5/search" }] }) }}
+  {{ govukHeader({ homepageUrl: "#", productName: "Legal Aid Agency", navigationClasses: "govuk-header__navigation--end", navigation: [{ href: "#", text: "joann.barton@justice.gov.uk" }, { href: navigationBase ~ "/sign-out", text: "Sign out" }] }) }}
+  {{ mojPrimaryNavigation({ label: "Primary navigation", items: [{ text: "Decide if an applicant can get legal aid", href: "#" }, { text: "Open applications", href: navigationBase ~ "/open-applications" }, { text: "Your list", href: navigationBase ~ "/yourlist" }, { text: "Search", href: navigationBase ~ "/search" }] }) }}
 {% endblock %}
 
 {% block beforeContent %}
   {{ govukPhaseBanner({ tag: { text: "Beta" }, html: "This is a new service - your <a class=\"govuk-link\" href=\"#\">feedback</a> will help us to improve it." }) }}
-  {{ govukBackLink({ text: "Back", href: "/v6-v5/application/" ~ reference }) }}
+  {{ govukBackLink({ text: "Back", href: journeyBase ~ "/application/" ~ reference }) }}
 {% endblock %}
 
 {% block content %}
@@ -33,7 +33,7 @@
     <p class="govuk-heading-l govuk-!-margin-bottom-4">{{ reference }}</p>
     <h1 class="govuk-heading-xl govuk-!-margin-bottom-2">Make a decision</h1>
     <p class="govuk-body govuk-!-margin-bottom-8">Use this section to make a decision about the request. This decision will be shared with the provider and recorded in application history.</p>
-    <form action="/v6-v5/application/{{ reference }}/redetermination/{{ index }}/decision" method="post">
+    <form action="{{ journeyBase }}/application/{{ reference }}/redetermination/{{ index }}/decision" method="post">
       {{ govukRadios({ name: "decision", idPrefix: "decision", fieldset: { legend: { text: "What is your overall decision?", classes: "govuk-fieldset__legend--m" } }, errorMessage: error and { text: error } or null, items: [{ value: "grant", text: "Grant", checked: selectedDecision == 'grant' }, { value: "refuse", text: "Refuse", checked: selectedDecision == 'refuse' }] }) }}
       {{ govukButton({ text: "Continue" }) }}
     </form>

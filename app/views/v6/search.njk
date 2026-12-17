@@ -193,7 +193,7 @@
               {% for row in results %}
                 {% if query.linkToReference %}
                   <tr class="govuk-table__row">
-                    <td class="govuk-table__cell"><a href="/v6/application/{{ row.ref }}{% if row.isPriorAuthority %}?isPriorAuthority=true#prior-authority{% endif %}" class="govuk-link">{{ row.ref }}</a></td>
+                    <td class="govuk-table__cell"><a href="{% if row.isRedetermination %}/v6/proceedings/application/{{ row.ref }}?isRedetermination=true{% else %}/v6/application/{{ row.ref }}{% if row.isPriorAuthority %}?isPriorAuthority=true#prior-authority{% endif %}{% endif %}" class="govuk-link">{{ row.ref }}</a></td>
                     <td class="govuk-table__cell">{{ row.submitted }}</td>
                     <td class="govuk-table__cell">{{ row.type or 'Initial application' }}</td>
                     <td class="govuk-table__cell">{{ row.delegatedFunctions or 'Used' }}</td>
@@ -208,7 +208,7 @@
                   </tr>
                 {% else %}
                   <tr class="govuk-table__row">
-                    <td class="govuk-table__cell"><a href="/v6/application/{{ row.ref }}{% if row.isPriorAuthority %}?isPriorAuthority=true#prior-authority{% endif %}" class="govuk-link">{{ row.ref }}</a></td>
+                    <td class="govuk-table__cell"><a href="{% if row.isRedetermination %}/v6/proceedings/application/{{ row.ref }}?isRedetermination=true{% else %}/v6/application/{{ row.ref }}{% if row.isPriorAuthority %}?isPriorAuthority=true#prior-authority{% endif %}{% endif %}" class="govuk-link">{{ row.ref }}</a></td>
                     <td class="govuk-table__cell">{{ row.firstName }}</td>
                     <td class="govuk-table__cell">{{ row.lastName }}</td>
                     <td class="govuk-table__cell">{{ row.dob }}</td>

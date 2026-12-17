@@ -14,7 +14,7 @@
         text: "jonaan.barton@law.com"
       },
       {
-        href: '/v6-v5/sign-out',
+        href: journeyBase ~ '/sign-out',
         text: "Sign out"
       }
     ]
@@ -32,7 +32,7 @@
               <a class="moj-primary-navigation__link" href="#">Open applications</a>
             </li>
             <li class="moj-primary-navigation__item">
-              <a class="moj-primary-navigation__link" aria-current="page" href="/v6-v5/yourlist">Your list</a>
+              <a class="moj-primary-navigation__link" aria-current="page" href="{{ journeyBase }}/yourlist">Your list</a>
             </li>
             <li class="moj-primary-navigation__item">
               <a class="moj-primary-navigation__link" href="#">Search</a>
@@ -59,7 +59,7 @@
   <div class="govuk-grid-column-two-thirds">
     <h1 class="govuk-heading-xl" style="margin-bottom: 30px;">Select who you want to reassign this case to</h1>
 
-    <form action="/v6-v5/confirm-reassign" method="post" novalidate>
+    <form action="{{ journeyBase }}/confirm-reassign" method="post" novalidate>
       <input type="hidden" name="reference" value="{{ reference }}">
       <input type="hidden" name="isPriorAuthority" value="{{ isPriorAuthority and 'true' or 'false' }}">
 
