@@ -76,9 +76,6 @@
     {% if errors and errors.decision %}
       {% set errorList = (errorList.push({ text: errors.decision, href: "#expert-decision" }), errorList) %}
     {% endif %}
-    {% if errors and errors.explanation %}
-      {% set errorList = (errorList.push({ text: errors.explanation, href: "#review-refusal-explanation" }), errorList) %}
-    {% endif %}
     {% if errorList.length %}
       {{ govukErrorSummary({
         titleText: "There is a problem",
@@ -111,23 +108,6 @@
       }) }}
     {% endif %}
 
-    {% if priorAuthorityReview %}
-      {% set refusalExplanationHtml %}
-        {{ govukCharacterCount({
-          name: "review-refusal-explanation",
-          id: "review-refusal-explanation",
-          maxlength: 10000,
-          rows: 5,
-          label: {
-            text: "Explain your decision",
-            classes: "govuk-label--m"
-          },
-          hint: { text: "We will share this with the provider. You will also find this saved in the application history." },
-          value: data['review-refusal-explanation'] or (data['review-decision-explanation'] if data['expert-decision'] == 'Refuse'),
-          errorMessage: { text: errors.explanation } if errors and errors.explanation else null
-        }) }}
-      {% endset %}
-    {% endif %}
     <form action="{{ journeyBase }}/expert-assessment/decision-handler" method="post" novalidate>
       {{ govukRadios({
         name: "expert-decision",
@@ -149,8 +129,7 @@
           {
             value: "Refuse",
             text: "Refuse",
-            checked: data['expert-decision'] == 'Refuse',
-            conditional: { html: refusalExplanationHtml } if priorAuthorityReview else null
+            checked: data['expert-decision'] == 'Refuse'
           }
         ]
       }) }}

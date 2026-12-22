@@ -1,0 +1,45 @@
+{% extends "v6-v5/expert-assessment/decision.njk" %}
+
+{% block pageTitle %}Make a decision - Prior authority review - GOV.UK{% endblock %}
+
+{% block beforeContent %}
+  {{ govukPhaseBanner({
+    tag: { text: "Beta" },
+    html: 'This is a new service – your <a class="govuk-link" href="#">feedback</a> will help us to improve it.'
+  }) }}
+  {{ govukBackLink({
+    text: "Back",
+    href: journeyBase ~ "/expert-assessment/decision?reference=" ~ reference
+  }) }}
+{% endblock %}
+
+{% block content %}
+  <div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+      {% if errors and errors.explanation %}
+        {{ govukErrorSummary({
+          titleText: "There is a problem",
+          errorList: [{ text: errors.explanation, href: "#review-refusal-explanation" }]
+        }) }}
+      {% endif %}
+      <span class="govuk-caption-m">Application reference</span>
+      <p class="govuk-body-l govuk-!-margin-bottom-6">{{ reference }}</p>
+      <h1 class="govuk-heading-l">Make a decision</h1>
+      <form method="post" action="{{ journeyBase }}/expert-assessment/review-refusal-explanation-handler" novalidate>
+        {{ govukCharacterCount({
+          name: "review-refusal-explanation",
+          id: "review-refusal-explanation",
+          maxlength: 10000,
+          rows: 5,
+          label: { text: "Explain your decision", classes: "govuk-label--m" },
+          hint: { text: "We will share this with the provider. You will also find this saved in the application history." },
+          value: data['review-refusal-explanation'],
+          errorMessage: { text: errors.explanation } if errors and errors.explanation else null
+        }) }}
+        {{ govukButton({ text: "Continue" }) }}
+      </form>
+    </div>
+  </div>
+{% endblock %}
+
+{% block pageScripts %}{% endblock %}

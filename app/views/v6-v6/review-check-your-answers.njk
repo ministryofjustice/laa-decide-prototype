@@ -24,10 +24,21 @@
         { key: { text: "Decision" }, value: { text: data['expert-decision'] } }
       ] %}
       {% if grantDetails %}
-        {% set reviewRows = (reviewRows.push({
-          key: { text: "Additional amount granted for this prior authority" if priorAuthorityReview.apportioned else "Additional amount granted" },
-          value: { text: "£" ~ grantDetails.additionalShare }
-        }), reviewRows) %}
+        {% set reviewRows = (reviewRows.push(
+          { key: { text: "How much to grant" }, value: { text: "Grant the full remaining amount" if data['review-grant-option'] == 'full' else "Grant a different amount" } }
+        ), reviewRows) %}
+        {% if data['review-grant-option'] == 'custom' %}
+          {% set reviewRows = (reviewRows.push(
+            { key: { text: "Approved hourly rate" }, value: { text: "£" ~ grantDetails.approvedRate } },
+            { key: { text: "Total hours approved" }, value: { text: grantDetails.approvedHours ~ " hours " ~ grantDetails.approvedMinutes ~ " minutes" } },
+            { key: { text: "Total approved amount for all parties" if priorAuthorityReview.apportioned else "Total approved amount" }, value: { text: "£" ~ grantDetails.approvedTotal } }
+          ), reviewRows) %}
+        {% endif %}
+        {% set reviewRows = (reviewRows.push(
+          { key: { text: "Additional amount granted for this prior authority" if priorAuthorityReview.apportioned else "Additional amount granted" }, value: { text: "£" ~ grantDetails.additionalShare } },
+          { key: { text: "Amount for this prior authority after this review" if priorAuthorityReview.apportioned else "Total amount after this review" }, value: { text: "£" ~ grantDetails.totalShareAfterReview } },
+          { key: { text: "Remaining amount for this prior authority after this review" if priorAuthorityReview.apportioned else "Remaining amount after this review" }, value: { text: "£" ~ grantDetails.remainingAmount } }
+        ), reviewRows) %}
       {% endif %}
       {% set reviewRows = (reviewRows.push({
         key: { text: "Decision reason" },

@@ -138,7 +138,7 @@
           </div>
         </div>
         <div class="review-detail-row">
-          <label class="govuk-label review-detail-label" for="review-requested-total">Amount requested</label>
+          <label class="govuk-label review-detail-label" for="review-requested-total">{{ "Total amount requested" if priorAuthorityReview.apportioned else "Amount requested" }}</label>
           <div class="govuk-input__wrapper">
             <div class="govuk-input__prefix" aria-hidden="true">£</div>
             <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-requested-total" type="text" value="{{ grantDetails.requested }}" readonly>
@@ -170,7 +170,7 @@
           </div>
         </div>
         <div class="review-detail-row">
-          <label class="govuk-label review-detail-label" for="review-previous-total">Amount previously granted</label>
+          <label class="govuk-label review-detail-label" for="review-previous-total">{{ "Total amount previously granted" if priorAuthorityReview.apportioned else "Amount previously granted" }}</label>
           <div class="govuk-input__wrapper">
             <div class="govuk-input__prefix" aria-hidden="true">£</div>
             <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-previous-total" type="text" value="{{ grantDetails.previouslyGranted }}" readonly>
@@ -182,7 +182,7 @@
         </div>
         <h2 class="govuk-heading-m" id="review-new-remaining-heading">Remaining hours and amount</h2>
         <div class="review-detail-row">
-          <label class="govuk-label review-detail-label" for="review-requested-share">Amount claimed</label>
+          <label class="govuk-label review-detail-label" for="review-requested-share">{{ "Amount claimed for this prior authority" if priorAuthorityReview.apportioned else "Amount claimed" }}</label>
           <div class="govuk-input__wrapper">
             <div class="govuk-input__prefix" aria-hidden="true">£</div>
             <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-requested-share" type="text" value="{{ grantDetails.claimed }}" readonly>
@@ -211,7 +211,7 @@
           </div>
         </div>
         <div class="review-detail-row">
-          <label class="govuk-label review-detail-label" for="review-remaining-amount">Remaining amount</label>
+          <label class="govuk-label review-detail-label" for="review-remaining-amount">{{ "Remaining amount for this prior authority" if priorAuthorityReview.apportioned else "Remaining amount" }}</label>
           <div class="govuk-input__wrapper">
             <div class="govuk-input__prefix" aria-hidden="true">£</div>
             <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-remaining-amount" type="text" value="{{ grantDetails.outstanding }}" readonly>
@@ -262,17 +262,17 @@
           </div>
         </div>
         <div class="review-detail-row">
-          <label class="govuk-label review-detail-label" for="review-grant-total">Total approved amount</label>
+          <label class="govuk-label review-detail-label" for="review-grant-total">{{ "Total approved amount for all parties" if priorAuthorityReview.apportioned else "Total approved amount" }}</label>
           <div class="govuk-input__wrapper">
             <div class="govuk-input__prefix" aria-hidden="true">£</div>
-            <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-grant-total" type="text" value="{{ preview.approvedTotal if preview and data['review-grant-option'] == 'custom' else '' }}" aria-describedby="review-grant-total-hint" readonly>
+            <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-grant-total" type="text" value="{{ preview.approvedTotal if preview and data['review-grant-option'] == 'custom' else '' }}" aria-describedby="review-grant-live-status" readonly>
           </div>
         </div>
         <div class="govuk-form-group{% if errors and errors.additional %} govuk-form-group--error{% endif %}">
           <div class="review-detail-row">
-            <label class="govuk-label review-detail-label" for="review-grant-additional-input">Additional amount</label>
+            <label class="govuk-label review-detail-label" for="review-grant-additional-input">{{ "Additional amount for this prior authority" if priorAuthorityReview.apportioned else "Additional amount" }}</label>
             <div>
-              <div id="review-grant-additional-hint" class="govuk-visually-hidden">Enter an amount up to £{{ grantDetails.outstanding }}. It must match the calculated additional amount.</div>
+              <div id="review-grant-additional-hint" class="govuk-visually-hidden">Enter an additional amount greater than £0 and up to £{{ grantDetails.outstanding }}.</div>
               {% if errors and errors.additional %}
                 <p id="review-grant-additional-error" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> {{ errors.additional }}</p>
               {% endif %}
@@ -288,10 +288,9 @@
           <input class="govuk-input review-detail-input expert-readonly" id="review-grant-remaining-hours" type="text" value="{{ preview.remainingHours if preview and data['review-grant-option'] == 'custom' else '' }}" readonly>
         </div>
         <div class="review-detail-row">
-          <label class="govuk-label review-detail-label" for="review-grant-remaining-amount">Remaining amount after this review</label>
-          <input class="govuk-input review-detail-input expert-readonly" id="review-grant-remaining-amount" type="text" value="{{ '£' ~ preview.remainingAmount if preview and data['review-grant-option'] == 'custom' else '' }}" readonly>
+          <label class="govuk-label review-detail-label" for="review-grant-remaining-amount">{{ "Remaining amount for this prior authority after this review" if priorAuthorityReview.apportioned else "Remaining amount after this review" }}</label>
+          <input class="govuk-input review-detail-input expert-readonly" id="review-grant-remaining-amount" type="text" value="{{ '£' ~ preview.remainingAmount if preview and preview.remainingAmount and data['review-grant-option'] == 'custom' else '' }}" readonly>
         </div>
-        <p id="review-grant-total-hint" class="govuk-hint">Amounts are calculated automatically when you select Continue.</p>
         <p id="review-grant-live-status" class="govuk-hint" role="status"></p>
         {{ govukButton({
           text: "Calculate grant",
@@ -304,17 +303,20 @@
           <div id="review-grant-calculation">
             <h3 class="govuk-heading-m">Calculated grant</h3>
             <p class="govuk-hint">Based on the figures last calculated. Continue to recalculate using the current figures.</p>
-            {{ govukSummaryList({
-              rows: [
-                { key: { text: "Total approved hours" }, value: { text: preview.approvedHours ~ " hours " ~ preview.approvedMinutes ~ " minutes" } },
-                { key: { text: "Change in hours" }, value: { text: preview.hoursChange } },
-                { key: { text: "Approved hourly rate" }, value: { text: "£" ~ preview.approvedRate } },
-                { key: { text: "Change in hourly rate" }, value: { text: preview.rateChange } },
-                { key: { text: "Total approved amount" }, value: { text: "£" ~ preview.approvedTotal } },
+            {% set previewRows = [
+              { key: { text: "Total approved hours" }, value: { text: preview.approvedHours ~ " hours " ~ preview.approvedMinutes ~ " minutes" } },
+              { key: { text: "Change in hours" }, value: { text: preview.hoursChange } },
+              { key: { text: "Approved hourly rate" }, value: { text: "£" ~ preview.approvedRate } },
+              { key: { text: "Change in hourly rate" }, value: { text: preview.rateChange } },
+              { key: { text: "Total approved amount for all parties" if priorAuthorityReview.apportioned else "Total approved amount" }, value: { text: "£" ~ preview.approvedTotal } }
+            ] %}
+            {% if preview.additionalShare %}
+              {% set previewRows = (previewRows.push(
                 { key: { text: "Additional amount for this prior authority" if priorAuthorityReview.apportioned else "Additional amount" }, value: { text: "£" ~ preview.additionalShare } },
                 { key: { text: "Amount for this prior authority after this review" if priorAuthorityReview.apportioned else "Total amount after this review" }, value: { text: "£" ~ preview.totalShareAfterReview } }
-              ]
-            }) }}
+              ), previewRows) %}
+            {% endif %}
+            {{ govukSummaryList({ rows: previewRows }) }}
           </div>
         {% endif %}
       {% endset %}

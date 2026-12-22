@@ -10,7 +10,6 @@
   const enteredAdditional = document.getElementById('review-grant-additional-input');
   const remainingHours = document.getElementById('review-grant-remaining-hours');
   const remainingAmount = document.getElementById('review-grant-remaining-amount');
-  const hint = document.getElementById('review-grant-total-hint');
   const status = document.getElementById('review-grant-live-status');
   const button = document.getElementById('review-grant-calculate');
   const previousPreview = document.getElementById('review-grant-calculation');
@@ -47,14 +46,13 @@
         if (!result.errors || typeof result.errors !== 'object') throw new Error('Invalid calculation response');
         const errors = Object.values(result.errors);
         button.hidden = true;
-        hint.textContent = 'Amounts are calculated automatically when you select Continue.';
         const details = result.details;
         if (details) {
           if (!['approvedTotal', 'additionalShare', 'remainingHours', 'remainingAmount']
             .every(key => typeof details[key] === 'string')) throw new Error('Invalid calculation response');
           total.value = details.approvedTotal;
           remainingHours.value = details.remainingHours;
-          remainingAmount.value = '£' + details.remainingAmount;
+          remainingAmount.value = details.remainingAmount ? '£' + details.remainingAmount : '';
         } else if (!errors.length) {
           throw new Error('Invalid calculation response');
         }
@@ -69,7 +67,6 @@
         if (error.name === 'AbortError' || request !== sequence) return;
         clearAmounts();
         button.hidden = false;
-        hint.textContent = 'Select Calculate grant to see the amounts. Continue checks the current figures.';
         status.classList.remove('govuk-hint');
         status.classList.add('govuk-error-message');
         status.textContent = 'The automatic calculation is unavailable. Use Calculate grant instead.';

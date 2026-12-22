@@ -74,30 +74,31 @@ the linked applications.
 
 Assign the review to Your list to use Make a decision. The decision page displays
 the review reason, original decision and requested costs. Selecting
-Refuse reveals a required explanation (up to 10,000 characters). Grant opens a
-grant-details step. Grant the full remaining amount groups expert details, the original
+Refuse and Continue opens a separate page for the required explanation (up to 10,000 characters).
+Grant and Continue opens the grant-details step, with the full remaining amount selected by default.
+Grant the full remaining amount groups expert details, the original
 request, previous grant, and remaining hours and amount.
 Grant a different amount groups read-only expert, original request, previous grant and
 remaining figures above the revised grant.
 The caseworker can grant the full remaining balance or enter revised total hours,
 minutes and an hourly rate, pre-filled from the original request. The revised rate applies to all
-approved hours. The revised total, additional amount and remaining hours and
-amount after review update automatically as figures change. The caseworker enters
-the additional amount, which must match the calculated revised grant minus the
-previous grant. Calculate grant remains available if JavaScript is unavailable.
+approved hours. The total approved amount shown is based on those hours and rate; it and the remaining hours
+update automatically as figures change. The caseworker enters any positive
+additional amount up to the outstanding balance; the remaining amount is based on
+that entry. The entered amount is independent of the calculated cost, and does
+not change the previous grant. Calculate grant remains available if JavaScript is unavailable.
 Continue recalculates on the server and requires an explanation.
-The revised total cannot exceed the original requested total or fall below the
+The cost calculated from hours and rate cannot exceed the original requested total or fall below the
 previously granted total, and the additional grant must be positive and within
 the remaining balance. A request already granted in full cannot be increased.
-For apportioned mock
-requests, the revised total is divided equally between the original parties,
-rounded to pence, before subtracting the previous PA share. For a full grant the
-recorded requested share is used. For partial grants, inconsistent original
-share data is reported rather than silently recalculated.
-Check your answers shows the decision,
-additional amount if granted, and decision reason. Its Change link returns to the
-grant details for a grant or to the decision for a refusal. Refuse goes directly
-to Check your answers. Submit decision records the outcome and any additional grant against
+For apportioned requests, labels distinguish the amounts for all parties from
+the amount claimed, additional amount and remaining balance for this prior authority.
+A full grant uses the recorded requested share.
+Check your answers shows the decision, the grant choice and entered grant figures,
+calculated amounts, and decision reason, without repeating the original decision.
+Its Change link returns to the
+grant details for a grant or to the decision for a refusal. After the refusal explanation,
+Continue opens Check your answers. Submit decision records the outcome and any additional grant against
 the review without changing the original decision, then shows confirmation
 with View your list and Add internal note links. The review status, explanation
 and grant amounts persist on the details page; the outcome also appears in Search.

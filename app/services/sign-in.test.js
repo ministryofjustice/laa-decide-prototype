@@ -99,6 +99,8 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
         method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ 'review-grant-option': 'full' })
       }],
+      ['/v6-v6/expert-assessment/review-refusal-explanation', {}],
+      ['/v6-v6/expert-assessment/review-refusal-explanation-handler', { method: 'POST' }],
       ['/v6-v6/expert-assessment/submit-assessment', { method: 'POST' }]
     ]) {
       const missingAssessment = await request(path, options);
@@ -235,8 +237,10 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
         const previousHours = Number(decision.match(/Hours granted: (\d+)/)?.[1]);
         const requestedRate = Number(decision.match(/Hourly rate: £([\d.]+)/)?.[1]);
         const approvedHours = String(previousHours + 1);
-        const afterReviewPence = Math.round(Number(approvedHours) * Math.round(requestedRate * 100) / 3);
-        const additionalShare = ((afterReviewPence - Math.round(grantedShare * 100)) / 100).toFixed(2);
+        const calculatedAdditionalPence = Math.round(Number(approvedHours) * Math.round(requestedRate * 100) / 3) - Math.round(grantedShare * 100);
+        const manualAdditionalPence = calculatedAdditionalPence === outstandingPence - 1 ? outstandingPence - 2 : outstandingPence - 1;
+        const additionalShare = (manualAdditionalPence / 100).toFixed(2);
+        const afterReviewPence = Math.round(grantedShare * 100) + manualAdditionalPence;
         const afterReview = (afterReviewPence / 100).toFixed(2);
         const livePreview = async (hours, minutes, rate, additional) => {
           const inputs = [hours, minutes, rate];
@@ -255,16 +259,21 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
         const fullRequestPreview = await livePreview(String(requestedHours), '00', requestedRate.toFixed(2));
         assert.equal(fullRequestPreview.details.additionalShare, outstanding);
         assert.equal(fullRequestPreview.details.remainingAmount, '0.00');
-        const live = await livePreview(approvedHours, '00', requestedRate.toFixed(2));
+        const blankPreview = await livePreview(approvedHours, '00', requestedRate.toFixed(2), '');
+        assert.equal(blankPreview.details.remainingAmount, '');
+        const live = await livePreview(approvedHours, '00', requestedRate.toFixed(2), additionalShare);
         assert.equal(live.details.approvedTotal, (Number(approvedHours) * requestedRate).toFixed(2));
         assert.equal(live.details.additionalShare, additionalShare);
         assert.equal(live.details.remainingAmount, ((outstandingPence - Math.round(Number(additionalShare) * 100)) / 100).toFixed(2));
         assert.equal(live.details.remainingHours, (requestedHours - Number(approvedHours)) + ' hours 00 minutes');
         assert.deepEqual((await livePreview(approvedHours, '00', requestedRate.toFixed(2), '£' + additionalShare)).errors, {});
-        const mismatchedPreview = await livePreview(approvedHours, '00', requestedRate.toFixed(2), '0.01');
-        assert.match(mismatchedPreview.errors.additional, /must match/);
-        assert.ok(mismatchedPreview.errors.additional.includes('£' + additionalShare));
-        assert.equal(mismatchedPreview.details.additionalShare, additionalShare);
+        const partialFromFullHours = await livePreview(String(requestedHours), '00', requestedRate.toFixed(2), additionalShare);
+        assert.deepEqual(partialFromFullHours.errors, {});
+        assert.equal(partialFromFullHours.details.additionalShare, additionalShare);
+        assert.equal(partialFromFullHours.details.remainingAmount, ((outstandingPence - manualAdditionalPence) / 100).toFixed(2));
+        assert.equal((await livePreview(approvedHours, '00', requestedRate.toFixed(2), '0.01')).details.additionalShare, '0.01');
+        assert.equal((await livePreview(approvedHours, '00', requestedRate.toFixed(2), outstanding)).details.remainingAmount, '0.00');
+        assert.ok((await livePreview(approvedHours, '00', requestedRate.toFixed(2), ((outstandingPence + 1) / 100).toFixed(2))).errors.additional);
         assert.match((await livePreview(approvedHours, '00', requestedRate.toFixed(2), '0')).errors.additional, /greater than/);
         assert.ok((await livePreview(approvedHours, '60', requestedRate.toFixed(2))).errors.minutes);
         assert.ok((await livePreview(String(requestedHours + 1), '00', requestedRate.toFixed(2))).errors.amount);
@@ -337,16 +346,29 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
           assert.ok(requestDetails.indexOf('id="' + requestedIds[i - 1] + '"') < requestDetails.indexOf('id="' + requestedIds[i] + '"'));
         }
         assert.match(requestDetails, /<input(?=[^>]*id="review-grant-total")(?=[^>]*value="")(?=[^>]*readonly)[^>]*>/);
+        for (const [id, label] of [
+          ['review-requested-total', 'Total amount requested'],
+          ['review-previous-total', 'Total amount previously granted'],
+          ['review-requested-share', 'Amount claimed for this prior authority'],
+          ['review-remaining-amount', 'Remaining amount for this prior authority'],
+          ['review-grant-total', 'Total approved amount for all parties'],
+          ['review-grant-additional-input', 'Additional amount for this prior authority'],
+          ['review-grant-remaining-amount', 'Remaining amount for this prior authority after this review']
+        ]) {
+          assert.ok(requestDetails.includes(`for="${id}">${label}</label>`), `Apportioned ${id} label`);
+        }
         assert.doesNotMatch(requestDetails, /id="review-grant-additional"/);
         assert.match(requestDetails, /The hourly rate you approve will also apply to hours previously granted\./);
         assert.doesNotMatch(requestDetails, /Enter the total hours and hourly rate to approve/);
+        assert.doesNotMatch(requestDetails, /Amounts are calculated automatically when you select Continue/);
         for (const id of ['review-grant-rate', 'review-grant-hours', 'review-grant-minutes', 'review-grant-additional-input']) {
           assert.doesNotMatch(requestDetails.match(new RegExp('<input\\b(?=[^>]*id="' + id + '")[^>]*>'))[0], /\breadonly\b/);
         }
         assert.match(requestDetails, /<input(?=[^>]*id="review-grant-additional-input")(?=[^>]*value="")[^>]*>/);
         assert.match(grantPage, new RegExp('<input(?=[^>]*name="review-grant-hours")(?=[^>]*value="' + requestedHours + '")[^>]*>'));
         assert.match(grantPage, new RegExp('<input(?=[^>]*name="review-grant-rate")(?=[^>]*value="' + requestedRate.toFixed(2) + '")[^>]*>'));
-        assert.doesNotMatch(grantPage, /<input(?=[^>]*name="review-grant-option")(?=[^>]*checked)[^>]*>/);
+        assert.match(grantPage, /<input(?=[^>]*name="review-grant-option")(?=[^>]*value="full")(?=[^>]*checked)[^>]*>/);
+        assert.doesNotMatch(grantPage.match(/<div(?=[^>]*id="conditional-review-grant-option")[^>]*>/)[0], /govuk-radios__conditional--hidden/);
         assert.match(grantPage, /Grant a different amount/);
         assert.match(grantPage, /name="review-grant-explanation"/);
         const grantForm = (hours = approvedHours, explanation = 'The evidence supports the requested hours.', rate = requestedRate.toFixed(2), minutes = '00') => ({
@@ -362,9 +384,13 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
           'review-grant-explanation': 'The evidence supports granting the balance.'
         })).headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
         const fullCheck = await (await request('/v6-v6/expert-assessment/check-your-answers')).text();
+        assert.equal(summaryValue(fullCheck, 'How much to grant'), 'Grant the full remaining amount');
         assert.equal(summaryValue(fullCheck, 'Additional amount granted for this prior authority'), '£' + outstanding);
         assert.equal(summaryValue(fullCheck, 'Decision reason'), 'The evidence supports granting the balance.');
-        assert.equal(summaryValue(fullCheck, 'Amount for this prior authority after this review'), undefined);
+        assert.equal(summaryValue(fullCheck, 'Amount for this prior authority after this review'), '£' + claimed.toFixed(2));
+        assert.equal(summaryValue(fullCheck, 'Remaining amount for this prior authority after this review'), '£0.00');
+        assert.equal(summaryValue(fullCheck, 'Approved hourly rate'), undefined);
+        assert.equal(summaryValue(fullCheck, 'Total hours approved'), undefined);
         assert.equal(summaryValue(fullCheck, 'Apportioned'), undefined);
         const grantChangeLink = fullCheck.match(/<a\b[^>]*href="([^"]+)"[^>]*>(?:(?!<\/a>)[\s\S])*prior authority review grant details(?:(?!<\/a>)[\s\S])*<\/a>/)?.[1];
         assert.equal(grantChangeLink, '/v6-v6/expert-assessment/review-grant-details');
@@ -380,15 +406,19 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
         const approvedTotal = (Number(approvedHours) * requestedRate).toFixed(2);
         assert.match(preview, new RegExp('<input(?=[^>]*id="review-grant-total")(?=[^>]*value="' + approvedTotal + '")(?=[^>]*readonly)[^>]*>'));
         assertReadOnlyField(preview, 'review-grant-remaining-hours', (requestedHours - Number(approvedHours)) + ' hours 00 minutes');
-        assertReadOnlyField(preview, 'review-grant-remaining-amount', '£' + live.details.remainingAmount);
-        assert.equal(summaryValue(preview, 'Additional amount for this prior authority'), '£' + additionalShare);
+        assertReadOnlyField(preview, 'review-grant-remaining-amount', '');
+        assert.equal(summaryValue(preview, 'Additional amount for this prior authority'), undefined);
         assert.equal(summaryValue(preview, 'Change in hours'), '+1 hours 00 minutes');
+        assert.equal((await postReview('review-grant-details-handler', { ...grantForm(), 'review-grant-action': 'calculate' })).headers.get('location'), '/v6-v6/expert-assessment/review-grant-details#review-grant-calculation');
+        const partialPreview = await (await request('/v6-v6/expert-assessment/review-grant-details')).text();
+        assertReadOnlyField(partialPreview, 'review-grant-remaining-amount', '£' + live.details.remainingAmount);
+        assert.equal(summaryValue(partialPreview, 'Additional amount for this prior authority'), '£' + additionalShare);
+        assert.equal(summaryValue(partialPreview, 'Total approved amount for all parties'), '£' + approvedTotal);
         for (const [amount, message] of [
           ['', /Enter the additional amount to grant/],
           ['0', /greater than £0/],
           ['1.001', /no more than 2 decimal places/],
-          [((outstandingPence + 1) / 100).toFixed(2), /cannot be more than the remaining amount/],
-          ['0.01', /must match the amount calculated/]
+          [((outstandingPence + 1) / 100).toFixed(2), /cannot be more than the remaining amount/]
         ]) {
           assert.equal((await postReview('review-grant-details-handler', { ...grantForm(), 'review-grant-additional-input': amount })).headers.get('location'), '/v6-v6/expert-assessment/review-grant-details');
           const invalidAmountPage = await (await request('/v6-v6/expert-assessment/review-grant-details')).text();
@@ -396,16 +426,26 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
           assert.match(invalidAmountPage, /href="#review-grant-additional-input"/);
           assert.ok(invalidAmountPage.includes('value="' + amount + '"'));
         }
+        assert.equal((await postReview('review-grant-details-handler', { ...grantForm(), 'review-grant-additional-input': '0.01' })).headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
+        assert.equal(summaryValue(await (await request('/v6-v6/expert-assessment/check-your-answers')).text(), 'Additional amount granted for this prior authority'), '£0.01');
         assert.equal((await postReview('review-grant-details-handler', grantForm(approvedHours, '   '))).headers.get('location'), '/v6-v6/expert-assessment/review-grant-details');
         assert.match(await (await request('/v6-v6/expert-assessment/review-grant-details')).text(), /href="#review-grant-explanation"/);
         assert.equal((await postReview('review-grant-details-handler', { ...grantForm(), 'review-grant-additional-input': '£' + additionalShare })).headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
         const check = await (await request('/v6-v6/expert-assessment/check-your-answers')).text();
         assert.equal(summaryValue(check, 'Decision'), 'Grant');
+        assert.equal(summaryValue(check, 'How much to grant'), 'Grant a different amount');
+        assert.equal(summaryValue(check, 'Approved hourly rate'), '£' + requestedRate.toFixed(2));
+        assert.equal(summaryValue(check, 'Total hours approved'), approvedHours + ' hours 00 minutes');
+        assert.equal(summaryValue(check, 'Total approved amount for all parties'), '£' + approvedTotal);
         assert.equal(summaryValue(check, 'Additional amount granted for this prior authority'), '£' + additionalShare);
         assert.equal(summaryValue(check, 'Decision reason'), 'The evidence supports the requested hours.');
         assert.equal(summaryValue(check, 'Decision being reviewed'), undefined);
         assert.equal(summaryValue(check, 'Reason for review'), undefined);
-        assert.equal(summaryValue(check, 'Amount for this prior authority after this review'), undefined);
+        assert.equal(summaryValue(check, 'Amount for this prior authority after this review'), '£' + afterReview);
+        assert.equal(summaryValue(check, 'Remaining amount for this prior authority after this review'), '£' + live.details.remainingAmount);
+        for (const previousLabel of ['Hourly rate previously granted', 'Hours previously granted', 'Total amount requested', 'Total amount previously granted', 'Amount claimed for this prior authority']) {
+          assert.equal(summaryValue(check, previousLabel), undefined);
+        }
         assert.equal((await postReview('submit-assessment', {
           'review-grant-additional-input': '0.01'
         })).headers.get('location'), '/v6-v6/expert-assessment/review-grant-details');
@@ -421,11 +461,17 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
         await postReview('review-grant-details-handler', grantForm());
         await request('/v6-v6/expert-assessment/decision?reference=' + reference);
         assert.equal((await postReview('decision-handler', {
-          'expert-decision': 'Refuse', 'review-refusal-explanation': 'The evidence does not justify the balance.'
+          'expert-decision': 'Refuse'
+        })).headers.get('location'), '/v6-v6/expert-assessment/review-refusal-explanation');
+        assert.equal((await request('/v6-v6/expert-assessment/check-your-answers')).headers.get('location'), '/v6-v6/expert-assessment/review-refusal-explanation');
+        assert.equal((await postReview('submit-assessment', {})).headers.get('location'), '/v6-v6/expert-assessment/review-refusal-explanation');
+        assert.equal((await postReview('review-refusal-explanation-handler', {
+          'review-refusal-explanation': 'The evidence does not justify the balance.'
         })).headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
         const changedCheck = await (await request('/v6-v6/expert-assessment/check-your-answers')).text();
         assert.equal(summaryValue(changedCheck, 'Decision'), 'Refuse');
         assert.equal(summaryValue(changedCheck, 'Additional amount granted for this prior authority'), undefined);
+        assert.equal(summaryValue(changedCheck, 'How much to grant'), undefined);
         assert.match(changedCheck, /href="\/v6-v6\/expert-assessment\/decision\?reference=L-CKIN-KNG1"/);
         await request('/v6-v6/expert-assessment/decision?reference=' + reference);
         assert.equal((await postReview('decision-handler', { 'expert-decision': 'Grant' })).headers.get('location'), '/v6-v6/expert-assessment/review-grant-details');
@@ -471,14 +517,25 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     const nonApportionedRequestedHours = Number(nonApportionedDecision.match(/Hours requested: (\d+)/)?.[1]);
     const nonApportionedRate = Number(nonApportionedDecision.match(/Hourly rate: £([\d.]+)/)?.[1]);
     const nonApportionedHours = String(nonApportionedPreviousHours + 1);
-    const nonApportionedTotal = (Number(nonApportionedHours) * nonApportionedRate).toFixed(2);
-    const nonApportionedAdditional = ((Math.round(Number(nonApportionedTotal) * 100) - Math.round(nonApportionedGranted * 100)) / 100).toFixed(2);
+    const nonApportionedAdditional = ((remainingPence - 1) / 100).toFixed(2);
+    const nonApportionedAfter = ((Math.round(nonApportionedGranted * 100) + remainingPence - 1) / 100).toFixed(2);
     assert.equal(summaryValue(nonApportionedPage, 'Apportioned'), 'No');
     assert.equal(summaryValue(nonApportionedPage, 'Remaining amount'), '£' + nonApportionedRemaining);
     assert.equal(summaryValue(nonApportionedPage, 'Remaining hours requested'), (nonApportionedRequestedHours - nonApportionedPreviousHours) + ' hours 00 minutes');
     assert.equal(summaryValue(nonApportionedPage, 'Amount claimed for this prior authority'), undefined);
-    assert.doesNotMatch(nonApportionedPage, /<input(?=[^>]*name="review-grant-option")(?=[^>]*checked)[^>]*>/);
+    assert.match(nonApportionedPage, /<input(?=[^>]*name="review-grant-option")(?=[^>]*value="full")(?=[^>]*checked)[^>]*>/);
     const nonApportionedCustom = nonApportionedPage.slice(nonApportionedPage.indexOf('id="conditional-review-grant-option-2"'));
+    for (const [id, label] of [
+      ['review-requested-total', 'Amount requested'],
+      ['review-previous-total', 'Amount previously granted'],
+      ['review-requested-share', 'Amount claimed'],
+      ['review-remaining-amount', 'Remaining amount'],
+      ['review-grant-total', 'Total approved amount'],
+      ['review-grant-additional-input', 'Additional amount'],
+      ['review-grant-remaining-amount', 'Remaining amount after this review']
+    ]) {
+      assert.ok(nonApportionedCustom.includes(`for="${id}">${label}</label>`), `Non-apportioned ${id} label`);
+    }
     assert.match(nonApportionedCustom, /<input(?=[^>]*id="review-grant-additional-input")(?=[^>]*value="")[^>]*>/);
     assert.match(nonApportionedCustom, new RegExp('<input(?=[^>]*id="review-remaining-amount")(?=[^>]*value="' + nonApportionedRemaining + '")(?=[^>]*readonly)[^>]*>'));
     assert.match(nonApportionedCustom, /<input(?=[^>]*id="review-apportioned")(?=[^>]*value="No")(?=[^>]*readonly)[^>]*>/);
@@ -497,15 +554,18 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     })).headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
     const nonApportionedFullCheck = await (await request('/v6-v6/expert-assessment/check-your-answers')).text();
     assert.equal(summaryValue(nonApportionedFullCheck, 'Additional amount granted'), '£' + nonApportionedRemaining);
-    assert.equal(summaryValue(nonApportionedFullCheck, 'Total amount after this review'), undefined);
+    assert.equal(summaryValue(nonApportionedFullCheck, 'Total amount after this review'), '£' + nonApportionedRequested.toFixed(2));
+    assert.equal(summaryValue(nonApportionedFullCheck, 'Remaining amount after this review'), '£0.00');
     assert.equal((await postReview('review-grant-details-handler', nonApportionedForm(nonApportionedHours))).headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
     const nonApportionedCheck = await (await request('/v6-v6/expert-assessment/check-your-answers')).text();
+    assert.ok(summaryValue(nonApportionedCheck, 'Total approved amount'));
     assert.equal(summaryValue(nonApportionedCheck, 'Additional amount granted'), '£' + nonApportionedAdditional);
-    assert.equal(summaryValue(nonApportionedCheck, 'Total amount after this review'), undefined);
+    assert.equal(summaryValue(nonApportionedCheck, 'Total amount after this review'), '£' + nonApportionedAfter);
+    assert.equal(summaryValue(nonApportionedCheck, 'Remaining amount after this review'), '£0.01');
     await postReview('submit-assessment', {});
     const nonApportionedCompleted = await (await request('/v6-v6/application/' + nonApportionedReference)).text();
     assert.equal(summaryValue(nonApportionedCompleted, 'Additional amount granted'), '£' + nonApportionedAdditional);
-    assert.equal(summaryValue(nonApportionedCompleted, 'Total amount after this review'), '£' + nonApportionedTotal);
+    assert.equal(summaryValue(nonApportionedCompleted, 'Total amount after this review'), '£' + nonApportionedAfter);
     const reducedRateReference = 'L-HCHA-CHA1';
     const rateDetails = await (await request('/v6-v6/application/' + reducedRateReference)).text();
     const rateDecision = summaryValue(rateDetails, 'Decision being reviewed');
@@ -568,7 +628,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.match(nonApportionedRefusedGrant, /<input(?=[^>]*id="review-previous-rate")(?=[^>]*value="Not granted")(?=[^>]*readonly)[^>]*>/);
     assert.match(nonApportionedRefusedGrant, /<input(?=[^>]*id="review-previous-hours")(?=[^>]*value="0")(?=[^>]*readonly)[^>]*>/);
     assert.match(nonApportionedRefusedGrant, /<input(?=[^>]*id="review-previous-total")(?=[^>]*value="0\.00")(?=[^>]*readonly)[^>]*>/);
-    assert.doesNotMatch(nonApportionedRefusedGrant, /<input(?=[^>]*name="review-grant-option")(?=[^>]*checked)[^>]*>/);
+    assert.match(nonApportionedRefusedGrant, /<input(?=[^>]*name="review-grant-option")(?=[^>]*value="full")(?=[^>]*checked)[^>]*>/);
     assert.equal((await postReview('review-grant-details-handler', {
       'review-grant-option': 'full', 'review-grant-explanation': 'The evidence supports the request.'
     })).headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
@@ -588,8 +648,9 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     });
     assert.equal((await secondAssignment.json()).addedCount, 1);
     await request('/v6-v6/expert-assessment/decision?reference=' + secondReviewReference);
-    assert.equal((await postReview('decision-handler', {
-      'expert-decision': 'Refuse', 'review-refusal-explanation': 'The further evidence does not justify the requested hours.'
+    assert.equal((await postReview('decision-handler', { 'expert-decision': 'Refuse' })).headers.get('location'), '/v6-v6/expert-assessment/review-refusal-explanation');
+    assert.equal((await postReview('review-refusal-explanation-handler', {
+      'review-refusal-explanation': 'The further evidence does not justify the requested hours.'
     })).headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
     assert.equal((await postReview('submit-assessment', {})).headers.get('location'), '/v6-v6/expert-assessment/confirmation');
     const completedSecondReview = await (await request('/v6-v6/application/' + secondReviewReference)).text();
@@ -667,6 +728,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal(reviewDecision.status, 200);
     const reviewDecisionHtml = await reviewDecision.text();
     assert.match(reviewDecisionHtml, /action="\/v6-v6\/expert-assessment\/decision-handler"/);
+    assert.doesNotMatch(reviewDecisionHtml, /name="review-refusal-explanation"/);
     for (const label of ['Application reference', 'L-HMOR-MRS1', 'Prior authority review details', 'What is your overall decision?']) {
       assert.ok(reviewDecisionHtml.includes(label), `Review decision shows ${label}`);
     }
@@ -692,24 +754,46 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal(summaryValue(reviewDecisionErrorHtml, 'Decision being reviewed'), summaryValue(reviewDecisionHtml, 'Decision being reviewed'));
     const bypassReviewSubmission = await postReview('submit-assessment', {});
     assert.equal(bypassReviewSubmission.headers.get('location'), '/v6-v6/expert-assessment/decision');
-    const missingReviewExplanation = await postReview('decision-handler', { 'expert-decision': 'Refuse', 'review-refusal-explanation': '   ' });
-    assert.equal(missingReviewExplanation.headers.get('location'), '/v6-v6/expert-assessment/decision');
+    const refusalDecision = await postReview('decision-handler', { 'expert-decision': 'Refuse' });
+    assert.equal(refusalDecision.headers.get('location'), '/v6-v6/expert-assessment/review-refusal-explanation');
+    const refusalPage = await (await request(refusalDecision.headers.get('location'))).text();
+    assert.match(refusalPage, /Application reference[\s\S]*L-HMOR-MRS1[\s\S]*Make a decision/);
+    assert.match(refusalPage, /Explain your decision/);
+    assert.match(refusalPage, /We will share this with the provider/);
+    assert.match(refusalPage, /You can enter up to 10000 characters/);
+    assert.match(refusalPage, /href="\/v6-v6\/expert-assessment\/decision\?reference=L-HMOR-MRS1"/);
+    assert.equal((await request('/v6-v6/expert-assessment/check-your-answers')).headers.get('location'), refusalDecision.headers.get('location'));
+    assert.equal((await postReview('submit-assessment', {})).headers.get('location'), refusalDecision.headers.get('location'));
+    const missingReviewExplanation = await postReview('review-refusal-explanation-handler', { 'review-refusal-explanation': '   ' });
+    assert.equal(missingReviewExplanation.headers.get('location'), '/v6-v6/expert-assessment/review-refusal-explanation');
     const explanationErrorHtml = await (await request(missingReviewExplanation.headers.get('location'))).text();
     assert.match(explanationErrorHtml, /href="#review-refusal-explanation">Explain your decision<\/a>/);
     assert.match(explanationErrorHtml, /<span class="govuk-visually-hidden">Error:<\/span> Explain your decision/);
     assert.match(explanationErrorHtml, /href="#review-refusal-explanation"/);
-    const refusalDraft = await postReview('decision-handler', {
-      'expert-decision': 'Refuse', 'review-refusal-explanation': 'The additional evidence does not justify the requested hours.'
+    await postReview('review-refusal-explanation-handler', { 'review-refusal-explanation': 'x'.repeat(10001) });
+    assert.match(await (await request('/v6-v6/expert-assessment/review-refusal-explanation')).text(), /Your explanation must be 10,000 characters or fewer/);
+    const refusalDraft = await postReview('review-refusal-explanation-handler', {
+      'review-refusal-explanation': 'The additional evidence does not justify the requested hours.'
     });
     assert.equal(refusalDraft.headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
     const refusalCheckHtml = await (await request(refusalDraft.headers.get('location'))).text();
     assert.equal(summaryValue(refusalCheckHtml, 'Decision'), 'Refuse');
     assert.match(refusalCheckHtml, /The additional evidence does not justify the requested hours/);
+    assert.equal((await postReview('submit-assessment', {
+      'review-refusal-explanation': 'Changed without confirmation'
+    })).headers.get('location'), '/v6-v6/expert-assessment/review-refusal-explanation');
+    await postReview('review-refusal-explanation-handler', {
+      'review-refusal-explanation': 'The additional evidence does not justify the requested hours.'
+    });
     const editReviewHtml = await (await request('/v6-v6/expert-assessment/decision?reference=L-HMOR-MRS1')).text();
     assert.match(editReviewHtml, /value="Refuse" checked/);
-    assert.match(editReviewHtml, /The additional evidence does not justify the requested hours/);
+    assert.doesNotMatch(editReviewHtml, /name="review-refusal-explanation"/);
+    await postReview('decision-handler', { 'expert-decision': 'Refuse' });
+    assert.equal((await postReview('submit-assessment', {})).headers.get('location'), '/v6-v6/expert-assessment/review-refusal-explanation');
+    assert.match(await (await request('/v6-v6/expert-assessment/review-refusal-explanation')).text(), /The additional evidence does not justify the requested hours/);
     const acceptedReview = await postReview('decision-handler', { 'expert-decision': 'Grant' });
     assert.equal(acceptedReview.headers.get('location'), '/v6-v6/expert-assessment/review-grant-details');
+    assert.equal((await request('/v6-v6/expert-assessment/review-refusal-explanation')).headers.get('location'), '/v6-v6/expert-assessment/decision');
     assert.equal((await request('/v6-v6/expert-assessment/amount')).status, 302);
     const refusedGrantPage = await (await request(acceptedReview.headers.get('location'))).text();
     assert.equal(summaryValue(refusedGrantPage, 'Total amount previously granted'), '£0.00');
@@ -765,8 +849,11 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal((await replacementAssignment.json()).addedCount, 1);
     const replacementDecision = await (await request('/v6-v6/expert-assessment/decision?reference=' + replacementReference)).text();
     assert.equal(summaryValue(replacementDecision, 'Reason for review'), summaryValue(replacementDetails, 'Reason for review'));
-    await postReview('decision-handler', {
-      'expert-decision': 'Refuse', 'review-refusal-explanation': 'The replacement review does not justify the requested hours.'
+    await postReview('decision-handler', { 'expert-decision': 'Refuse' });
+    const replacementRefusalPage = await (await request('/v6-v6/expert-assessment/review-refusal-explanation')).text();
+    assert.doesNotMatch(replacementRefusalPage, /The additional evidence does not justify the requested hours/);
+    await postReview('review-refusal-explanation-handler', {
+      'review-refusal-explanation': 'The replacement review does not justify the requested hours.'
     });
     const replacementCheck = await (await request('/v6-v6/expert-assessment/check-your-answers')).text();
     assert.equal(summaryValue(replacementCheck, 'Decision'), 'Refuse');
@@ -787,8 +874,9 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
       headers: { 'X-Requested-With': 'XMLHttpRequest' }
     });
     await request('/v6-v6/expert-assessment/decision?reference=L-HMOR-MRS1');
-    const refusedReview = await postReview('decision-handler', {
-      'expert-decision': 'Refuse', 'review-refusal-explanation': 'The new evidence does not justify the requested preparation time.'
+    await postReview('decision-handler', { 'expert-decision': 'Refuse' });
+    const refusedReview = await postReview('review-refusal-explanation-handler', {
+      'review-refusal-explanation': 'The new evidence does not justify the requested preparation time.'
     });
     assert.equal(refusedReview.headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
     await postReview('submit-assessment', {});

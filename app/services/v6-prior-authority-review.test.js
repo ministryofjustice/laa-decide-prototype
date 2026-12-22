@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ensurePriorAuthorityReview, ensureOpenPriorAuthorityReviews, findReview, reference, randomizeReviewReason, validateReviewDecision, calculateReviewGrant, validateReviewGrantAmount, validateReviewAdditionalAmount, calculateRevisedReviewGrant, getRemainingRequestedTime } = require('./v6-prior-authority-review');
+const { ensurePriorAuthorityReview, ensureOpenPriorAuthorityReviews, findReview, reference, randomizeReviewReason, validateReviewDecision, calculateReviewGrant, validateReviewGrantAmount, calculateRevisedReviewGrant, getRemainingRequestedTime } = require('./v6-prior-authority-review');
 
 test('review decision requires grant or refuse and a non-blank explanation of at most 10,000 characters', () => {
   for (const decision of ['Grant', 'Refuse']) {
@@ -62,14 +62,35 @@ test('review grant rejects invalid amounts and prevents additions to fully grant
   assert.match(calculateRevisedReviewGrant(fullyGrantedNonApportioned, { hours: '1', minutes: '00', rate: '100.00' }).errors.amount, /full amount has already been granted/);
 });
 
-test('entered additional amount must be positive, within the balance and match the calculated pence', () => {
-  for (const amount of ['', '0', '-1', '1.001', '16.67']) {
-    assert.ok(validateReviewAdditionalAmount(amount, '16.66', '10.25'));
+test('additional grant can be any positive amount up to the outstanding balance', () => {
+  const review = {
+    expertHours: '10', expertMinutes: '00', expertRequestedAmount: '1000.00', apportioned: false,
+    reviewDetails: { previousDecision: 'Granted', grantedAmount: '500.00', grantedHours: '5', grantedRate: '100.00' }
+  };
+  const figures = { hours: '10', minutes: '00', rate: '100.00' };
+  const partial = calculateRevisedReviewGrant(review, figures, { additionalAmount: '£400' });
+  assert.deepEqual(partial.errors, {});
+  assert.equal(partial.details.previouslyGranted, '500.00');
+  assert.equal(partial.details.approvedTotal, '1000.00');
+  assert.equal(partial.details.additionalShare, '400.00');
+  assert.equal(partial.details.totalShareAfterReview, '900.00');
+  assert.equal(partial.details.remainingAmount, '100.00');
+  assert.equal(review.reviewDetails.grantedAmount, '500.00');
+  for (const amount of ['0.01', '1', '500.00']) {
+    assert.deepEqual(calculateRevisedReviewGrant(review, figures, { additionalAmount: amount }).errors, {});
   }
-  assert.match(validateReviewAdditionalAmount('10.24', '16.66', '10.25'), /must match/);
-  assert.equal(validateReviewAdditionalAmount('£10.25', '16.66', '10.25'), null);
-  assert.equal(validateReviewAdditionalAmount('16.66', '16.66', '16.66'), null);
-  assert.equal(validateReviewAdditionalAmount('£1,234.50', '1234.50', '1234.50'), null);
+  for (const amount of ['', '0', '-1', '1.001', '500.01']) {
+    assert.ok(calculateRevisedReviewGrant(review, figures, { additionalAmount: amount }).errors.additional);
+  }
+  const apportioned = {
+    expertHours: '48', expertMinutes: '00', expertRequestedAmount: '4838.40', apportioned: true,
+    numberOfParties: '3', amountClaimedForPriorAuthority: '1612.80',
+    reviewDetails: { previousDecision: 'Granted', grantedAmount: '3628.80', grantedAmountForPriorAuthority: '1209.60', grantedHours: '36', grantedRate: '100.80' }
+  };
+  const share = calculateRevisedReviewGrant(apportioned, { hours: '48', minutes: '00', rate: '100.80' }, { additionalAmount: '400' });
+  assert.equal(share.details.additionalShare, '400.00');
+  assert.equal(share.details.totalShareAfterReview, '1609.60');
+  assert.equal(share.details.remainingAmount, '3.20');
 });
 
 test('remaining requested time accounts for previously granted minutes', () => {

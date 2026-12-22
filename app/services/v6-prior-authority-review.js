@@ -338,11 +338,18 @@ function randomizeReviewReason(data, requestedReference) {
   if (received) received.justification = reason;
 }
 
-function validateReviewDecision(decision, explanation) {
+function validateReviewDecisionChoice(decision) {
   const errors = {};
   if (!['Grant', 'Refuse'].includes(decision)) {
     errors.decision = 'Select grant or refuse to continue';
-  } else if (typeof explanation !== 'string' || !explanation.trim()) {
+  }
+  return errors;
+}
+
+function validateReviewDecision(decision, explanation) {
+  const errors = validateReviewDecisionChoice(decision);
+  if (errors.decision) return errors;
+  if (typeof explanation !== 'string' || !explanation.trim()) {
     errors.explanation = 'Explain your decision';
   } else if (explanation.length > 10000) {
     errors.explanation = 'Your explanation must be 10,000 characters or fewer';
@@ -363,15 +370,6 @@ function validateReviewGrantAmount(value, outstanding) {
   const amount = parseGrantAmount(value);
   if (amount === null || amount <= 0) return 'Enter an amount greater than £0 with no more than 2 decimal places';
   if (amount > parseGrantAmount(outstanding)) return 'The additional amount cannot be more than the remaining amount';
-  return null;
-}
-
-function validateReviewAdditionalAmount(value, outstanding, expectedAmount) {
-  const error = validateReviewGrantAmount(value, outstanding);
-  if (error) return error;
-  if (expectedAmount !== undefined && parseGrantAmount(value) !== parseGrantAmount(expectedAmount)) {
-    return 'The additional amount must match the amount calculated from the approved hours and rate (£' + expectedAmount + ')';
-  }
   return null;
 }
 
@@ -428,7 +426,7 @@ function calculateReviewGrant(review, additionalAmount) {
   return details;
 }
 
-function calculateRevisedReviewGrant(review, input, { allowUnchanged = false } = {}) {
+function calculateRevisedReviewGrant(review, input, { allowUnchanged = false, additionalAmount } = {}) {
   const original = calculateReviewGrant(review);
   if (original.outstanding === '0.00') {
     return { errors: { amount: 'The full amount has already been granted. There is no remaining amount to grant' } };
@@ -444,6 +442,10 @@ function calculateRevisedReviewGrant(review, input, { allowUnchanged = false } =
   if (minutes === null || minutes > 59) errors.minutes = 'Enter minutes between 0 and 59';
   if (!rateText) errors.rate = 'Enter the approved hourly rate';
   else if (rate === null || rate <= 0) errors.rate = 'Enter an hourly rate greater than £0 with no more than 2 decimal places';
+  if (additionalAmount !== undefined) {
+    const additionalError = validateReviewGrantAmount(additionalAmount, original.outstanding);
+    if (additionalError) errors.additional = additionalError;
+  }
   if (Object.keys(errors).length) return { errors };
   if (hours === 0 && minutes === 0 && !allowUnchanged) return { errors: { hours: 'Enter approved hours or minutes greater than 0' } };
 
@@ -457,7 +459,9 @@ function calculateRevisedReviewGrant(review, input, { allowUnchanged = false } =
     return { errors: { amount: 'The revised total amount cannot be less than the total amount previously granted' } };
   }
   let approvedShare = total;
-  if (review.apportioned && total === parseGrantAmount(original.requested)) {
+  if (additionalAmount !== undefined) {
+    approvedShare = parseGrantAmount(original.previouslyGrantedShare) + parseGrantAmount(additionalAmount);
+  } else if (review.apportioned && total === parseGrantAmount(original.requested)) {
     approvedShare = parseGrantAmount(original.claimed);
   } else if (review.apportioned) {
     const parties = Number(review.numberOfParties);
@@ -512,4 +516,4 @@ function calculateRevisedReviewGrant(review, input, { allowUnchanged = false } =
   };
 }
 
-module.exports = { reference, documents, findReview, ensurePriorAuthorityReview, ensureOpenPriorAuthorityReviews, randomizeReviewReason, validateReviewDecision, calculateReviewGrant, validateReviewGrantAmount, validateReviewAdditionalAmount, calculateRevisedReviewGrant, getRemainingRequestedTime };
+module.exports = { reference, documents, findReview, ensurePriorAuthorityReview, ensureOpenPriorAuthorityReviews, randomizeReviewReason, validateReviewDecisionChoice, validateReviewDecision, calculateReviewGrant, validateReviewGrantAmount, calculateRevisedReviewGrant, getRemainingRequestedTime };
