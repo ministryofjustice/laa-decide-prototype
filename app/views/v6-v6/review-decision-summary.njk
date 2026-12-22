@@ -1,7 +1,20 @@
-<p class="govuk-body">{{ priorAuthorityReview.reviewDetails.previousDecision }} {{ priorAuthorityReview.reviewDetails.previousDecisionDate }}</p>
-<p class="govuk-body">{{ priorAuthorityReview.reviewDetails.refusalReason }}</p>
+<p class="govuk-body">{{ priorAuthorityReview.reviewDetails.previousDecision }}{% if priorAuthorityReview.reviewDetails.previousDecision == 'Granted' %} at a reduced amount{% endif %} {{ priorAuthorityReview.reviewDetails.previousDecisionDate }}</p>
+<p class="govuk-body">{{ priorAuthorityReview.reviewDetails.decisionReason or priorAuthorityReview.reviewDetails.refusalReason }}</p>
 <p class="govuk-body">
   Hours requested: {{ priorAuthorityReview.expertHours }}<br>
   Hourly rate: £{{ priorAuthorityReview.expertRate }}<br>
-  Amount claimed for this prior authority: £{{ priorAuthorityReview.amountClaimedForPriorAuthority }}
+  {% if priorAuthorityReview.reviewDetails.previousDecision == 'Granted' %}
+    Total amount requested: £{{ priorAuthorityReview.expertRequestedAmount }}<br>
+    Total amount granted: £{{ priorAuthorityReview.reviewDetails.grantedAmount }}<br>
+    Hours granted: {{ priorAuthorityReview.reviewDetails.grantedHours }}<br>
+    Hourly rate granted: £{{ priorAuthorityReview.reviewDetails.grantedRate }}<br>
+  {% endif %}
+  {% if priorAuthorityReview.apportioned %}
+    Amount claimed for this prior authority: £{{ priorAuthorityReview.amountClaimedForPriorAuthority }}
+    {% if priorAuthorityReview.reviewDetails.previousDecision == 'Granted' %}
+      <br>Amount granted for this prior authority: £{{ priorAuthorityReview.reviewDetails.grantedAmountForPriorAuthority }}
+    {% endif %}
+  {% elif priorAuthorityReview.reviewDetails.previousDecision != 'Granted' %}
+    Total amount requested: £{{ priorAuthorityReview.expertRequestedAmount }}
+  {% endif %}
 </p>

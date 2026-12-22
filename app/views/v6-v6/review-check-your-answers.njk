@@ -20,38 +20,31 @@
       <p class="govuk-body-l">{{ reference }}</p>
       <h1 class="govuk-heading-l">Check your answers</h1>
 
-      {% set reviewedDecisionHtml %}
-        {% include "v6-v6/review-decision-summary.njk" %}
-      {% endset %}
+      {% set reviewRows = [
+        { key: { text: "Decision" }, value: { text: data['expert-decision'] } }
+      ] %}
+      {% if grantDetails %}
+        {% set reviewRows = (reviewRows.push({
+          key: { text: "Additional amount granted for this prior authority" if priorAuthorityReview.apportioned else "Additional amount granted" },
+          value: { text: "£" ~ grantDetails.additionalShare }
+        }), reviewRows) %}
+      {% endif %}
+      {% set reviewRows = (reviewRows.push({
+        key: { text: "Decision reason" },
+        value: { text: data['review-decision-explanation'] }
+      }), reviewRows) %}
       {{ govukSummaryList({
         card: {
           title: { text: "Prior authority review" },
           actions: {
             items: [{
               text: "Change",
-              href: journeyBase ~ "/expert-assessment/decision?reference=" ~ reference,
-              visuallyHiddenText: "prior authority review decision"
+              href: journeyBase ~ "/expert-assessment/review-grant-details" if grantDetails else journeyBase ~ "/expert-assessment/decision?reference=" ~ reference,
+              visuallyHiddenText: "prior authority review grant details" if grantDetails else "prior authority review decision"
             }]
           }
         },
-        rows: [
-          {
-            key: { text: "Decision" },
-            value: { text: data['expert-decision'] }
-          },
-          {
-            key: { text: "Reason for review" },
-            value: { text: priorAuthorityReview.reviewDetails.reason }
-          },
-          {
-            key: { text: "Decision being reviewed" },
-            value: { html: reviewedDecisionHtml }
-          },
-          {
-            key: { text: "Decision reason" },
-            value: { text: data['review-decision-explanation'] }
-          }
-        ]
+        rows: reviewRows
       }) }}
 
       <form method="post" action="{{ journeyBase }}/expert-assessment/submit-assessment" novalidate>

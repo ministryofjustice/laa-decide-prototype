@@ -1,14 +1,27 @@
-<h2 class="govuk-heading-m">Prior authority review</h2>
+{% set previousReviews = priorAuthorityReview.previousReviews or [] %}
+{% set currentReviewNumber = previousReviews.length + 1 %}
+
+{% if priorAuthorityReview.decisionType %}
+  {% set outcome = priorAuthorityReview %}
+  {% set reviewNumber = currentReviewNumber %}
+  {% include "v6-v6/review-outcome.njk" %}
+{% endif %}
+
+<h2 class="govuk-heading-m">Prior authority review {{ currentReviewNumber }}</h2>
 
 {% if not priorAuthorityReview.decisionType and priorAuthorityReview.status != 'Granted' and priorAuthorityReview.status != 'Refused' %}
   <div class="govuk-inset-text" id="review-refusal-banner" style="border-color: #1d70b8;">
-    This prior authority was refused on {{ priorAuthorityReview.reviewDetails.previousDecisionDate }}.{% if priorAuthorityReview.reviewDetails.refusalCategory %} Refusal reason: {{ priorAuthorityReview.reviewDetails.refusalCategory }}{% endif %}
+    {% if priorAuthorityReview.reviewDetails.previousDecision == 'Granted' %}
+      This prior authority was granted at a reduced amount on {{ priorAuthorityReview.reviewDetails.previousDecisionDate }}.{% if priorAuthorityReview.reviewDetails.decisionCategory %} Reason for reduction: {{ priorAuthorityReview.reviewDetails.decisionCategory }}{% endif %}
+    {% else %}
+      This prior authority was refused on {{ priorAuthorityReview.reviewDetails.previousDecisionDate }}.{% if priorAuthorityReview.reviewDetails.refusalCategory %} Refusal reason: {{ priorAuthorityReview.reviewDetails.refusalCategory }}{% endif %}
+    {% endif %}
   </div>
 {% endif %}
 
 <div class="govuk-summary-card" id="review-details">
   <div class="govuk-summary-card__title-wrapper">
-    <h3 class="govuk-summary-card__title">Review details</h3>
+    <h3 class="govuk-summary-card__title">Review {{ currentReviewNumber }} details</h3>
     {% if isAssigned and not priorAuthorityReview.decisionType %}
       <ul class="govuk-summary-card__actions">
         <li class="govuk-summary-card__action">
@@ -57,18 +70,45 @@
           {% endif %}
         </dd>
       </div>
-      {% if priorAuthorityReview.decisionExplanation %}
-        <div class="govuk-summary-list__row">
-          <dt class="govuk-summary-list__key">Decision explanation</dt>
-          <dd class="govuk-summary-list__value">{{ priorAuthorityReview.decisionExplanation }}</dd>
-        </div>
-      {% endif %}
-      {% if priorAuthorityReview.grantedAmount %}
-        <div class="govuk-summary-list__row">
-          <dt class="govuk-summary-list__key">Total amount granted</dt>
-          <dd class="govuk-summary-list__value">£{{ priorAuthorityReview.grantedAmount }}</dd>
-        </div>
-      {% endif %}
     </dl>
+  </div>
+</div>
+
+{% for previousReview in previousReviews | reverse %}
+  {% set outcome = previousReview %}
+  {% set reviewNumber = previousReviews.length - loop.index0 %}
+  {% include "v6-v6/review-outcome.njk" %}
+  <h2 class="govuk-heading-m">Prior authority review {{ reviewNumber }}</h2>
+  <div class="govuk-summary-card">
+    <div class="govuk-summary-card__title-wrapper">
+      <h3 class="govuk-summary-card__title">Review {{ reviewNumber }} details</h3>
+    </div>
+    <div class="govuk-summary-card__content">
+      {{ govukSummaryList({
+        classes: "govuk-!-margin-bottom-0",
+        rows: [
+          { key: { text: "Reason for review" }, value: { text: previousReview.reason } },
+          { key: { text: "Date submitted" }, value: { text: previousReview.submitted } }
+        ]
+      }) }}
+    </div>
+  </div>
+{% endfor %}
+
+<h2 class="govuk-heading-m">Outcome of prior authority</h2>
+<div class="govuk-summary-card" id="original-prior-authority-outcome">
+  <div class="govuk-summary-card__title-wrapper">
+    <h3 class="govuk-summary-card__title">Original decision</h3>
+  </div>
+  <div class="govuk-summary-card__content">
+    {{ govukSummaryList({
+      classes: "govuk-!-margin-bottom-0",
+      rows: [
+        { key: { text: "Decision explanation" }, value: { text: priorAuthorityReview.reviewDetails.decisionReason or priorAuthorityReview.reviewDetails.refusalReason } },
+        { key: { text: "Decision date" }, value: { text: priorAuthorityReview.reviewDetails.previousDecisionDate } },
+        { key: { text: "Status" }, value: { html: govukTag({ text: priorAuthorityReview.reviewDetails.previousDecision, classes: "govuk-tag--green" if priorAuthorityReview.reviewDetails.previousDecision == "Granted" else "govuk-tag--red" }) } },
+        { key: { text: "Total amount granted" }, value: { text: "£" ~ priorAuthorityReview.reviewDetails.grantedAmount } } if priorAuthorityReview.reviewDetails.previousDecision == "Granted"
+      ]
+    }) }}
   </div>
 </div>

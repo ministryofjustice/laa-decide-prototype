@@ -31,15 +31,20 @@ Version 6 links. Local development follows the Kit's normal authentication setti
 
 Version 6 (`/v6-v6/open-applications`) reuses the Version 5 Open applications
 table, filters and assignment flow, with **Prior authority review** added as a
-separate application type. Alongside the original `L-HMOR-MRS1` review, three
+separate application type. Alongside the original `L-HMOR-MRS1` review,
 additional mock reviews are available: `L-APAT-PAT1` (Amira Patel),
-`L-JWIL-WLS1` (James Wilson) and `L-EBRO-BRW1` (Ellie Brown). Each can be filtered,
+`L-JWIL-WLS1` (James Wilson), `L-EBRO-BRW1` (Ellie Brown), `L-CKIN-KNG1`
+(Charlotte King), `L-SREE-RED1` (Samuel Reed), `L-NDAV-DAV1` (Nadia Davies)
+`L-MFOS-FOS1` (Maya Foster), `L-OLAW-LAW1` (Olivia Lawson) and `L-HCHA-CHA1`
+(Harriet Chan). Harriet's non-apportioned review concerns a reduced hourly rate. Nadia's
+reduced-grant review and Maya's refused review are not apportioned. Olivia has
+one completed mock review and a second review awaiting a decision. Each can be filtered,
 assigned to Your list and found through Search. Version 6 uses separate session
 data, leaving Version 5 unchanged. Assigned reviews leave Open applications;
 decided reviews remain available through Search rather than being reset.
 Returning to or refreshing Open applications tops up the PA review pool to at
 least three unassigned, undecided reviews. Replacements use new case references
-and include their own granted initial application, refused prior authority,
+and include their own granted initial application, refused or reduced-grant prior authority,
 review details, evidence links and history. Assigned and completed reviews are
 preserved, and refreshing a full pool does not generate extra reviews.
 The Version 6 starting list contains around 25 applications, with larger samples
@@ -49,31 +54,59 @@ remain available through the existing filters. Existing sessions receive the
 larger sample without clearing assignments or decisions.
 
 Opening the review selects the Prior authority tab. Review details, the provider's
-reason and new evidence appear above the original refused request, expert costs
+reason and new evidence appear above the original request, expert costs
 and original evidence. While the review is undecided, a short banner shows the
-original refusal date and category. It disappears when the review is decided;
+original decision date and reason category. It disappears when the review is decided;
 the full original decision remains in Review details. Evidence opens local mock
 documents in a new tab.
 Each review shares its original application's reference; the initial legal aid
-grant and original PA refusal remain unchanged. Reloading an undecided review's
+grant and original PA decision remain unchanged. Reloading an undecided review's
 application details randomly selects a different mock reason for review. That
 reason is retained through the decision and Check your answers pages, and is
 kept unchanged once the review is decided. Each new mock application receives
-a randomly selected original refusal reason. Its banner category matches the
-full explanation and remains consistent in the original decision, application
-history, review details and decision journey. Mock reviews also have randomised
-hours and hourly rates; the total and three-party share are calculated from
-those figures and stay consistent across the linked applications.
+a randomly selected reason for the original refusal or reduction. Its banner
+category matches the full explanation and remains consistent in the original
+decision, application history, review details and decision journey. Reduced-grant
+reviews show both requested and granted totals and, where applicable, apportioned amounts.
+Mock reviews also have randomised hours and hourly rates; the total and any
+three-party share are calculated from those figures and stay consistent across
+the linked applications.
 
 Assign the review to Your list to use Make a decision. The decision page displays
-the review reason, original refusal and requested costs. Selecting
-Grant or Refuse reveals a required explanation (up to 10,000 characters).
-Continue goes directly to Check your answers, where Change returns to the saved
-decision and explanation. Submit decision records the outcome against the review
-only, then shows confirmation with View your list and Add internal note links.
-There is no amount-assessment step for a review. The review status and explanation
-persist on the details page and in Search; completing a
-review does not reset it. A fresh prototype session restores the undecided review.
+the review reason, original decision and requested costs. Selecting
+Refuse reveals a required explanation (up to 10,000 characters). Grant opens a
+grant-details step. Grant the full remaining amount groups expert details, the original
+request, previous grant, and remaining hours and amount.
+Grant a different amount groups read-only expert, original request, previous grant and
+remaining figures above the revised grant.
+The caseworker can grant the full remaining balance or enter revised total hours,
+minutes and an hourly rate, pre-filled from the original request. The revised rate applies to all
+approved hours. The revised total, additional amount and remaining hours and
+amount after review update automatically as figures change. The caseworker enters
+the additional amount, which must match the calculated revised grant minus the
+previous grant. Calculate grant remains available if JavaScript is unavailable.
+Continue recalculates on the server and requires an explanation.
+The revised total cannot exceed the original requested total or fall below the
+previously granted total, and the additional grant must be positive and within
+the remaining balance. A request already granted in full cannot be increased.
+For apportioned mock
+requests, the revised total is divided equally between the original parties,
+rounded to pence, before subtracting the previous PA share. For a full grant the
+recorded requested share is used. For partial grants, inconsistent original
+share data is reported rather than silently recalculated.
+Check your answers shows the decision,
+additional amount if granted, and decision reason. Its Change link returns to the
+grant details for a grant or to the decision for a refusal. Refuse goes directly
+to Check your answers. Submit decision records the outcome and any additional grant against
+the review without changing the original decision, then shows confirmation
+with View your list and Add internal note links. The review status, explanation
+and grant amounts persist on the details page; the outcome also appears in Search.
+Numbered review outcomes appear newest first above the original PA outcome.
+Olivia's earlier review is mock history; the prototype does not provide a provider
+journey to submit a further review. Completing a review does not reset it. A fresh
+prototype session restores the undecided review. If the prototype restarts or the
+session expires during an assessment, reopen the application and start the decision
+again.
 
 ## Version 5 testing scenario
 

@@ -1,0 +1,368 @@
+{% extends "v6-v5/expert-assessment/decision.njk" %}
+
+{% block head %}
+  {{ super() }}
+  <style>
+    .review-grant-radios .govuk-radios__conditional {
+      border-left: 0;
+      margin-left: 0;
+      padding-left: 0;
+    }
+
+    .review-detail-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px 20px;
+      margin-left: 20px;
+      margin-bottom: 15px;
+    }
+
+    .review-detail-label {
+      width: 130px;
+      flex-shrink: 0;
+      font-weight: 700;
+      margin-bottom: 0;
+    }
+
+    .review-detail-input {
+      width: 180px;
+      max-width: 100%;
+    }
+
+    .review-detail-time {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .expert-readonly {
+      background-color: #f3f2f1;
+    }
+
+    #review-grant-calculate[hidden] {
+      display: none;
+    }
+  </style>
+{% endblock %}
+
+{% block pageTitle %}Grant details - Prior authority review - GOV.UK{% endblock %}
+
+{% block beforeContent %}
+  {{ govukPhaseBanner({
+    tag: { text: "Beta" },
+    html: 'This is a new service – your <a class="govuk-link" href="#">feedback</a> will help us to improve it.'
+  }) }}
+  {{ govukBackLink({
+    text: "Back",
+    href: journeyBase ~ "/expert-assessment/decision?reference=" ~ reference
+  }) }}
+{% endblock %}
+
+{% block content %}
+  <div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+      {% set errorList = [] %}
+      {% if errors and errors.option %}
+        {% set errorList = (errorList.push({ text: errors.option, href: "#review-grant-option" }), errorList) %}
+      {% endif %}
+      {% if errors and errors.amount %}
+        {% set errorList = (errorList.push({ text: errors.amount, href: "#review-grant-option" }), errorList) %}
+      {% endif %}
+      {% if errors and errors.hours %}
+        {% set errorList = (errorList.push({ text: errors.hours, href: "#review-grant-hours" }), errorList) %}
+      {% endif %}
+      {% if errors and errors.minutes %}
+        {% set errorList = (errorList.push({ text: errors.minutes, href: "#review-grant-minutes" }), errorList) %}
+      {% endif %}
+      {% if errors and errors.rate %}
+        {% set errorList = (errorList.push({ text: errors.rate, href: "#review-grant-rate" }), errorList) %}
+      {% endif %}
+      {% if errors and errors.additional %}
+        {% set errorList = (errorList.push({ text: errors.additional, href: "#review-grant-additional-input" }), errorList) %}
+      {% endif %}
+      {% if errors and errors.explanation %}
+        {% set errorList = (errorList.push({ text: errors.explanation, href: "#review-grant-explanation" }), errorList) %}
+      {% endif %}
+      {% if errorList.length %}
+        {{ govukErrorSummary({ titleText: "There is a problem", errorList: errorList }) }}
+      {% endif %}
+      <span class="govuk-caption-m">Application reference</span>
+      <p class="govuk-body-l">{{ reference }}</p>
+      <h1 class="govuk-heading-l">Review details of request</h1>
+      {% if grantDetails.outstanding == "0.00" %}
+        <p class="govuk-body">The full amount has already been granted. There is no remaining amount to grant on this review.</p>
+        <p class="govuk-body"><a class="govuk-link" href="{{ journeyBase }}/expert-assessment/decision?reference={{ reference }}">Return to decision</a></p>
+      {% else %}
+      {% set fullAmountHtml %}
+        {% include "v6-v6/review-grant-summary.njk" %}
+      {% endset %}
+      {% set customAmountHtml %}
+        {% set previouslyGranted = priorAuthorityReview.reviewDetails.previousDecision == "Granted" %}
+        <h2 class="govuk-heading-m" id="review-new-expert-heading">Expert Details</h2>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-expert-name">Expert name</label>
+          <input class="govuk-input review-detail-input expert-readonly" id="review-expert-name" type="text" value="{{ priorAuthorityReview.expertName }}" readonly>
+        </div>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-expert-type">Expert type</label>
+          <input class="govuk-input review-detail-input expert-readonly" id="review-expert-type" type="text" value="{{ priorAuthorityReview.expertType }}" readonly>
+        </div>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-expert-postcode">Post code</label>
+          <input class="govuk-input review-detail-input expert-readonly" id="review-expert-postcode" type="text" value="{{ priorAuthorityReview.expertLocation }}" readonly>
+        </div>
+        <h2 class="govuk-heading-m" id="review-new-request-heading">Original request</h2>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-requested-rate">Hourly rate requested</label>
+          <div class="govuk-input__wrapper">
+            <div class="govuk-input__prefix" aria-hidden="true">£</div>
+            <input class="govuk-input govuk-input--width-5 expert-readonly" id="review-requested-rate" type="text" value="{{ priorAuthorityReview.expertRate }}" readonly>
+          </div>
+        </div>
+        <div role="group" aria-labelledby="review-requested-time-label">
+          <div class="review-detail-row">
+            <span id="review-requested-time-label" class="govuk-label review-detail-label">Hours requested</span>
+            <div class="review-detail-time">
+              <div class="govuk-input__wrapper">
+                <label class="govuk-visually-hidden" for="review-requested-hours">Hours requested</label>
+                <input class="govuk-input govuk-input--width-3 expert-readonly" id="review-requested-hours" type="text" value="{{ priorAuthorityReview.expertHours }}" readonly>
+                <div class="govuk-input__suffix" aria-hidden="true">hours</div>
+              </div>
+              <div class="govuk-input__wrapper">
+                <label class="govuk-visually-hidden" for="review-requested-minutes">Minutes requested</label>
+                <input class="govuk-input govuk-input--width-3 expert-readonly" id="review-requested-minutes" type="text" value="{{ priorAuthorityReview.expertMinutes or '00' }}" readonly>
+                <div class="govuk-input__suffix" aria-hidden="true">minutes</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-requested-total">Amount requested</label>
+          <div class="govuk-input__wrapper">
+            <div class="govuk-input__prefix" aria-hidden="true">£</div>
+            <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-requested-total" type="text" value="{{ grantDetails.requested }}" readonly>
+          </div>
+        </div>
+        <h2 class="govuk-heading-m" id="review-new-previous-heading">Previous grant</h2>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-previous-rate">Hourly rate granted</label>
+          <div class="govuk-input__wrapper">
+            {% if previouslyGranted %}<div class="govuk-input__prefix" aria-hidden="true">£</div>{% endif %}
+            <input class="govuk-input {{ 'govuk-input--width-5' if previouslyGranted else 'govuk-input--width-10' }} expert-readonly" id="review-previous-rate" type="text" value="{{ priorAuthorityReview.reviewDetails.grantedRate if previouslyGranted else 'Not granted' }}" readonly>
+          </div>
+        </div>
+        <div role="group" aria-labelledby="review-previous-time-label">
+          <div class="review-detail-row">
+            <span id="review-previous-time-label" class="govuk-label review-detail-label">Hours granted</span>
+            <div class="review-detail-time">
+              <div class="govuk-input__wrapper">
+                <label class="govuk-visually-hidden" for="review-previous-hours">Hours previously granted</label>
+                <input class="govuk-input govuk-input--width-3 expert-readonly" id="review-previous-hours" type="text" value="{{ priorAuthorityReview.reviewDetails.grantedHours if previouslyGranted else '0' }}" readonly>
+                <div class="govuk-input__suffix" aria-hidden="true">hours</div>
+              </div>
+              <div class="govuk-input__wrapper">
+                <label class="govuk-visually-hidden" for="review-previous-minutes">Minutes previously granted</label>
+                <input class="govuk-input govuk-input--width-3 expert-readonly" id="review-previous-minutes" type="text" value="{{ (priorAuthorityReview.reviewDetails.grantedMinutes or '00') if previouslyGranted else '00' }}" readonly>
+                <div class="govuk-input__suffix" aria-hidden="true">minutes</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-previous-total">Amount previously granted</label>
+          <div class="govuk-input__wrapper">
+            <div class="govuk-input__prefix" aria-hidden="true">£</div>
+            <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-previous-total" type="text" value="{{ grantDetails.previouslyGranted }}" readonly>
+          </div>
+        </div>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-apportioned">Cost apportioned</label>
+          <input class="govuk-input review-detail-input expert-readonly" id="review-apportioned" type="text" value="{{ 'Yes' if priorAuthorityReview.apportioned else 'No' }}" readonly>
+        </div>
+        <h2 class="govuk-heading-m" id="review-new-remaining-heading">Remaining hours and amount</h2>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-requested-share">Amount claimed</label>
+          <div class="govuk-input__wrapper">
+            <div class="govuk-input__prefix" aria-hidden="true">£</div>
+            <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-requested-share" type="text" value="{{ grantDetails.claimed }}" readonly>
+          </div>
+        </div>
+        <div role="group" aria-labelledby="review-remaining-hours-label">
+          <div class="review-detail-row">
+            <span id="review-remaining-hours-label" class="govuk-label review-detail-label">Remaining hours</span>
+            {% set remainingRequestedParts = remainingRequestedTime.match(r/^(\d+) hours (\d+) minutes$/) %}
+            {% if remainingRequestedParts %}
+              <div class="review-detail-time">
+                <div class="govuk-input__wrapper">
+                  <label class="govuk-visually-hidden" for="review-remaining-hours">Remaining hours</label>
+                  <input class="govuk-input govuk-input--width-3 expert-readonly" id="review-remaining-hours" type="text" value="{{ remainingRequestedParts[1] }}" readonly>
+                  <div class="govuk-input__suffix" aria-hidden="true">hours</div>
+                </div>
+                <div class="govuk-input__wrapper">
+                  <label class="govuk-visually-hidden" for="review-remaining-minutes">Remaining minutes</label>
+                  <input class="govuk-input govuk-input--width-3 expert-readonly" id="review-remaining-minutes" type="text" value="{{ remainingRequestedParts[2] }}" readonly>
+                  <div class="govuk-input__suffix" aria-hidden="true">minutes</div>
+                </div>
+              </div>
+            {% else %}
+              <span class="govuk-body">{{ remainingRequestedTime }}</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-remaining-amount">Remaining amount</label>
+          <div class="govuk-input__wrapper">
+            <div class="govuk-input__prefix" aria-hidden="true">£</div>
+            <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-remaining-amount" type="text" value="{{ grantDetails.outstanding }}" readonly>
+          </div>
+        </div>
+        <h2 class="govuk-heading-m" id="review-new-revised-heading">Revise the amount granted</h2>
+        <p class="govuk-hint">The hourly rate you approve will also apply to hours previously granted.</p>
+        <div class="govuk-form-group{% if errors and errors.rate %} govuk-form-group--error{% endif %}">
+          <div class="review-detail-row">
+            <label class="govuk-label review-detail-label" for="review-grant-rate">Approved hourly rate</label>
+            <div>
+              {% if errors and errors.rate %}
+                <p id="review-grant-rate-error" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> {{ errors.rate }}</p>
+              {% endif %}
+              <div class="govuk-input__wrapper">
+                <div class="govuk-input__prefix" aria-hidden="true">£</div>
+                <input class="govuk-input govuk-input--width-5{% if errors and errors.rate %} govuk-input--error{% endif %}" id="review-grant-rate" name="review-grant-rate" type="text" inputmode="decimal" value="{{ data['review-grant-rate'] }}"{% if errors and errors.rate %} aria-describedby="review-grant-rate-error"{% endif %}>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="govuk-form-group{% if errors and (errors.hours or errors.minutes) %} govuk-form-group--error{% endif %}">
+          <div role="group" aria-labelledby="review-grant-time-label" aria-describedby="review-grant-time-hint">
+            <div class="review-detail-row">
+              <span id="review-grant-time-label" class="govuk-label review-detail-label">Total hours approved</span>
+              <div>
+                {% if errors and errors.hours %}
+                  <p id="review-grant-hours-error" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> {{ errors.hours }}</p>
+                {% endif %}
+                {% if errors and errors.minutes %}
+                  <p id="review-grant-minutes-error" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> {{ errors.minutes }}</p>
+                {% endif %}
+                <div class="review-detail-time">
+                  <div class="govuk-input__wrapper">
+                    <label class="govuk-visually-hidden" for="review-grant-hours">Total approved hours</label>
+                    <input class="govuk-input govuk-input--width-3{% if errors and errors.hours %} govuk-input--error{% endif %}" id="review-grant-hours" name="review-grant-hours" type="text" inputmode="numeric" value="{{ data['review-grant-hours'] }}"{% if errors and errors.hours %} aria-describedby="review-grant-hours-error"{% endif %}>
+                    <div class="govuk-input__suffix" aria-hidden="true">hours</div>
+                  </div>
+                  <div class="govuk-input__wrapper">
+                    <label class="govuk-visually-hidden" for="review-grant-minutes">Minutes</label>
+                    <input class="govuk-input govuk-input--width-3{% if errors and errors.minutes %} govuk-input--error{% endif %}" id="review-grant-minutes" name="review-grant-minutes" type="text" inputmode="numeric" value="{{ data['review-grant-minutes'] }}" aria-describedby="review-grant-time-hint{% if errors and errors.minutes %} review-grant-minutes-error{% endif %}">
+                    <div class="govuk-input__suffix" aria-hidden="true">minutes</div>
+                  </div>
+                </div>
+                <div id="review-grant-time-hint" class="govuk-visually-hidden">Minutes must be between 0 and 59.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-grant-total">Total approved amount</label>
+          <div class="govuk-input__wrapper">
+            <div class="govuk-input__prefix" aria-hidden="true">£</div>
+            <input class="govuk-input govuk-input--width-10 expert-readonly" id="review-grant-total" type="text" value="{{ preview.approvedTotal if preview and data['review-grant-option'] == 'custom' else '' }}" aria-describedby="review-grant-total-hint" readonly>
+          </div>
+        </div>
+        <div class="govuk-form-group{% if errors and errors.additional %} govuk-form-group--error{% endif %}">
+          <div class="review-detail-row">
+            <label class="govuk-label review-detail-label" for="review-grant-additional-input">Additional amount</label>
+            <div>
+              <div id="review-grant-additional-hint" class="govuk-visually-hidden">Enter an amount up to £{{ grantDetails.outstanding }}. It must match the calculated additional amount.</div>
+              {% if errors and errors.additional %}
+                <p id="review-grant-additional-error" class="govuk-error-message"><span class="govuk-visually-hidden">Error:</span> {{ errors.additional }}</p>
+              {% endif %}
+              <div class="govuk-input__wrapper">
+                <div class="govuk-input__prefix" aria-hidden="true">£</div>
+                <input class="govuk-input govuk-input--width-10{% if errors and errors.additional %} govuk-input--error{% endif %}" id="review-grant-additional-input" name="review-grant-additional-input" type="text" inputmode="decimal" value="{{ data['review-grant-additional-input'] or '' }}" aria-describedby="review-grant-additional-hint review-grant-live-status{% if errors and errors.additional %} review-grant-additional-error{% endif %}">
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-grant-remaining-hours">Remaining hours after this review</label>
+          <input class="govuk-input review-detail-input expert-readonly" id="review-grant-remaining-hours" type="text" value="{{ preview.remainingHours if preview and data['review-grant-option'] == 'custom' else '' }}" readonly>
+        </div>
+        <div class="review-detail-row">
+          <label class="govuk-label review-detail-label" for="review-grant-remaining-amount">Remaining amount after this review</label>
+          <input class="govuk-input review-detail-input expert-readonly" id="review-grant-remaining-amount" type="text" value="{{ '£' ~ preview.remainingAmount if preview and data['review-grant-option'] == 'custom' else '' }}" readonly>
+        </div>
+        <p id="review-grant-total-hint" class="govuk-hint">Amounts are calculated automatically when you select Continue.</p>
+        <p id="review-grant-live-status" class="govuk-hint" role="status"></p>
+        {{ govukButton({
+          text: "Calculate grant",
+          id: "review-grant-calculate",
+          name: "review-grant-action",
+          value: "calculate",
+          classes: "govuk-button--secondary"
+        }) }}
+        {% if preview and data['review-grant-option'] == 'custom' %}
+          <div id="review-grant-calculation">
+            <h3 class="govuk-heading-m">Calculated grant</h3>
+            <p class="govuk-hint">Based on the figures last calculated. Continue to recalculate using the current figures.</p>
+            {{ govukSummaryList({
+              rows: [
+                { key: { text: "Total approved hours" }, value: { text: preview.approvedHours ~ " hours " ~ preview.approvedMinutes ~ " minutes" } },
+                { key: { text: "Change in hours" }, value: { text: preview.hoursChange } },
+                { key: { text: "Approved hourly rate" }, value: { text: "£" ~ preview.approvedRate } },
+                { key: { text: "Change in hourly rate" }, value: { text: preview.rateChange } },
+                { key: { text: "Total approved amount" }, value: { text: "£" ~ preview.approvedTotal } },
+                { key: { text: "Additional amount for this prior authority" if priorAuthorityReview.apportioned else "Additional amount" }, value: { text: "£" ~ preview.additionalShare } },
+                { key: { text: "Amount for this prior authority after this review" if priorAuthorityReview.apportioned else "Total amount after this review" }, value: { text: "£" ~ preview.totalShareAfterReview } }
+              ]
+            }) }}
+          </div>
+        {% endif %}
+      {% endset %}
+      <form method="post" action="{{ journeyBase }}/expert-assessment/review-grant-details-handler" data-preview-url="{{ journeyBase }}/expert-assessment/review-grant-preview" novalidate>
+        {{ govukRadios({
+          name: "review-grant-option",
+          idPrefix: "review-grant-option",
+          classes: "review-grant-radios",
+          fieldset: {
+            legend: {
+              text: "How much should be granted?",
+              classes: "govuk-visually-hidden"
+            }
+          },
+          errorMessage: { text: errors.option or errors.amount } if errors and (errors.option or errors.amount) else null,
+          items: [
+            {
+              value: "full",
+              text: "Grant the full remaining amount",
+              hint: { text: "£" ~ grantDetails.outstanding },
+              checked: data['review-grant-option'] == 'full',
+              conditional: { html: fullAmountHtml }
+            },
+            {
+              value: "custom",
+              text: "Grant a different amount",
+              checked: data['review-grant-option'] == 'custom',
+              conditional: { html: customAmountHtml }
+            }
+          ]
+        }) }}
+        {{ govukCharacterCount({
+          name: "review-grant-explanation",
+          id: "review-grant-explanation",
+          maxlength: 10000,
+          rows: 5,
+          label: { text: "Explain your decision", classes: "govuk-label--m" },
+          hint: { text: "We will share this with the provider. You will also find this saved in the application history." },
+          value: data['review-grant-explanation'],
+          errorMessage: { text: errors.explanation } if errors and errors.explanation else null
+        }) }}
+        {{ govukButton({ text: "Continue" }) }}
+      </form>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}
+
+{% block pageScripts %}
+  <script src="/public/javascripts/v6-review-grant-calculation.js"></script>
+{% endblock %}

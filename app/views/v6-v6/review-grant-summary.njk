@@ -1,0 +1,49 @@
+<h2 class="govuk-heading-s" id="review-grant-expert-heading">Expert details</h2>
+{{ govukSummaryList({
+  classes: "govuk-!-margin-bottom-4",
+  rows: [
+    { key: { text: "Expert name" }, value: { text: priorAuthorityReview.expertName } },
+    { key: { text: "Expert type" }, value: { text: priorAuthorityReview.expertType } },
+    { key: { text: "Expert postcode" }, value: { text: priorAuthorityReview.expertLocation } }
+  ]
+}) }}
+
+{% set requestRows = [
+  { key: { text: "Hourly rate requested" }, value: { text: "£" ~ priorAuthorityReview.expertRate } },
+  { key: { text: "Hours requested" }, value: { text: priorAuthorityReview.expertHours ~ " hours " ~ (priorAuthorityReview.expertMinutes or "00") ~ " minutes" } },
+  { key: { text: "Apportioned" }, value: { text: "Yes" if priorAuthorityReview.apportioned else "No" } },
+  { key: { text: "Total amount requested" }, value: { text: "£" ~ grantDetails.requested } }
+] %}
+{% if priorAuthorityReview.apportioned %}
+  {% set requestRows = (requestRows.push(
+    { key: { text: "Amount claimed for this prior authority" }, value: { text: "£" ~ grantDetails.claimed } }
+  ), requestRows) %}
+{% endif %}
+<h2 class="govuk-heading-s" id="review-grant-request-heading">Original request</h2>
+{{ govukSummaryList({ classes: "govuk-!-margin-bottom-4", rows: requestRows }) }}
+
+{% set previousRows = [
+  { key: { text: "Hourly rate previously granted" }, value: { text: ("£" ~ priorAuthorityReview.reviewDetails.grantedRate) if priorAuthorityReview.reviewDetails.previousDecision == "Granted" else "Not granted" } },
+  { key: { text: "Hours previously granted" }, value: { text: (priorAuthorityReview.reviewDetails.grantedHours ~ " hours " ~ (priorAuthorityReview.reviewDetails.grantedMinutes or "00") ~ " minutes") if priorAuthorityReview.reviewDetails.previousDecision == "Granted" else "0 hours 00 minutes" } },
+  { key: { text: "Total amount previously granted" }, value: { text: "£" ~ grantDetails.previouslyGranted } }
+] %}
+{% if priorAuthorityReview.apportioned %}
+  {% set previousRows = (previousRows.push(
+    { key: { text: "Amount previously granted for this prior authority" }, value: { text: "£" ~ grantDetails.previouslyGrantedShare } }
+  ), previousRows) %}
+{% endif %}
+<h2 class="govuk-heading-s" id="review-grant-previous-heading">Previous grant</h2>
+{{ govukSummaryList({ classes: "govuk-!-margin-bottom-4", rows: previousRows }) }}
+
+{% set remainingRows = [
+  { key: { text: "Remaining hours requested" }, value: { text: remainingRequestedTime } },
+  { key: { text: "Remaining amount for this prior authority" if priorAuthorityReview.apportioned else "Remaining amount" }, value: { text: "£" ~ grantDetails.outstanding } }
+] %}
+{% if grantDetails.additionalShare %}
+  {% set remainingRows = (remainingRows.push(
+    { key: { text: "Additional amount to grant for this prior authority" if priorAuthorityReview.apportioned else "Additional amount to grant" }, value: { text: "£" ~ grantDetails.additionalShare } },
+    { key: { text: "Amount for this prior authority after this review" if priorAuthorityReview.apportioned else "Total amount after this review" }, value: { text: "£" ~ grantDetails.totalShareAfterReview } }
+  ), remainingRows) %}
+{% endif %}
+<h2 class="govuk-heading-s" id="review-grant-remaining-heading">Remaining hours and amount</h2>
+{{ govukSummaryList({ rows: remainingRows }) }}

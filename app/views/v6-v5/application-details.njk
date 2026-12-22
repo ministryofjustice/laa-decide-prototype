@@ -144,9 +144,9 @@
       <div id="prior-authority-status-tag-template" hidden>
         {% if priorAuthorityReview %}
           {% if priorAuthorityReview.status == 'Granted' %}
-            {{ govukTag({ text: "Granted", classes: "govuk-tag--green" }) }}
+            {{ govukTag({ text: "Granted on review", classes: "govuk-tag--green" }) }}
           {% elif priorAuthorityReview.status == 'Refused' %}
-            {{ govukTag({ text: "Refused", classes: "govuk-tag--red" }) }}
+            {{ govukTag({ text: "Refused on review", classes: "govuk-tag--red" }) }}
           {% elif isAssigned %}
             {{ govukTag({ text: "In progress", classes: "govuk-tag--light-blue" }) }}
           {% else %}

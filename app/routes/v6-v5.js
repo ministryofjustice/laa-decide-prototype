@@ -7,7 +7,7 @@ const govukPrototypeKit = require('govuk-prototype-kit')
 const { sortApplicationsBySubmittedDate } = require('../services/application.service')
 const { ensureTestingScenarios, resetCompletedLouiseScenario, documents: testingScenarioDocuments, references: testingScenarioReferences } = require('../services/v5-testing-scenarios')
 const { groupRedeterminationApplications, getRedeterminationsForReference: getRedeterminationsFromData } = require('../services/group-redetermination-applications')
-const { ensurePriorAuthorityReview, ensureOpenPriorAuthorityReviews, findReview, randomizeReviewReason, validateReviewDecision } = require('../services/v6-prior-authority-review')
+const { ensurePriorAuthorityReview, ensureOpenPriorAuthorityReviews, findReview, randomizeReviewReason, validateReviewDecision, calculateReviewGrant, validateReviewAdditionalAmount, calculateRevisedReviewGrant, getRemainingRequestedTime } = require('../services/v6-prior-authority-review')
 
 function createRouter({ versionKey = 'v6-v5', basePath = '/v6-v5', includePriorAuthorityReview = false } = {}) {
 const router = govukPrototypeKit.requests.setupRouter()
@@ -38,6 +38,16 @@ router.use(function(req, res, next) {
   res.locals.isStandalonePrototype = isStandalonePrototype;
   res.locals.includePriorAuthorityReview = includePriorAuthorityReview;
   if (includePriorAuthorityReview && req.path.startsWith('/expert-assessment/')) {
+    const assessmentRoutes = [
+      '/expert-assessment/decision', '/expert-assessment/decision-handler',
+      '/expert-assessment/review-grant-details', '/expert-assessment/review-grant-details-handler',
+      '/expert-assessment/check-your-answers', '/expert-assessment/submit-assessment',
+      '/expert-assessment/confirmation'
+    ];
+    const startingAssessment = req.method === 'GET' && req.path === '/expert-assessment/decision' && req.query.reference;
+    if (assessmentRoutes.includes(req.path) && !versionData['expert-assessment-reference'] && !startingAssessment) {
+      return res.status(400).render('v6-v6/assessment-unavailable.njk');
+    }
     const reference = req.query.reference || versionData['expert-assessment-reference'];
     const review = findReview(versionData, reference);
     if (review && req.path !== '/expert-assessment/confirmation') {
@@ -47,7 +57,9 @@ router.use(function(req, res, next) {
         return res.redirect(basePath + '/application/' + encodeURIComponent(reference) + '#prior-authority');
       }
       if (!['/expert-assessment/decision', '/expert-assessment/decision-handler',
-        '/expert-assessment/check-your-answers', '/expert-assessment/submit-assessment'].includes(req.path)) {
+        '/expert-assessment/review-grant-details', '/expert-assessment/review-grant-details-handler',
+        '/expert-assessment/check-your-answers', '/expert-assessment/submit-assessment'].includes(req.path)
+        && !req.path.startsWith('/expert-assessment/review-grant-preview/')) {
         return res.redirect(basePath + '/expert-assessment/decision?reference=' + encodeURIComponent(reference));
       }
     }
@@ -4406,16 +4418,24 @@ function updatePriorAuthorityStatusForReference(req, reference, decision) {
   const data = req.session.data[versionKey];
   const review = includePriorAuthorityReview ? findReview(data, reference) : null;
   if (review) {
+    const grantDetails = decision === 'Grant' ? getReviewGrantCalculation(data, review).details : null;
     review.status = decision === 'Refuse' ? 'Refused' : 'Granted';
     review.decisionType = decision;
     review.decisionExplanation = data['review-decision-explanation'];
+    if (grantDetails) review.grantDetails = grantDetails;
+    else delete review.grantDetails;
     delete review.grantedAmount;
     review.decisionDate = new Date().toLocaleDateString('en-GB');
     for (const key of ['open-applications-all', 'open-applications']) {
       if (data[key]) data[key] = data[key].filter(application => !(application.ref === reference && application.isPriorAuthorityReview));
     }
     data['completed-applications'].push({ ...review });
-    addHistoryEvent(req, reference, 'Prior authority review ' + review.status.toLowerCase(), review.caseworker, review.decisionExplanation);
+    const grantSummary = review.grantDetails
+      ? ' Additional amount granted' + (review.apportioned ? ' for this prior authority' : '') + ': £' + review.grantDetails.additionalShare + '.'
+        + ' Total approved hours: ' + review.grantDetails.approvedHours + ' hours ' + review.grantDetails.approvedMinutes
+        + ' minutes. Approved hourly rate: £' + review.grantDetails.approvedRate + '.'
+      : '';
+    addHistoryEvent(req, reference, 'Prior authority review ' + review.status.toLowerCase(), review.caseworker, review.decisionExplanation + grantSummary);
     return;
   }
   const collections = [
@@ -4696,6 +4716,18 @@ router.get('/expert-assessment/decision', function (req, res) {
     delete req.session.data[versionKey]['expert-new-total-amount'];
     delete req.session.data[versionKey]['expert-assessment-errors'];
     delete req.session.data[versionKey]['review-decision-explanation'];
+    delete req.session.data[versionKey]['review-grant-details-confirmed'];
+    delete req.session.data[versionKey]['review-grant-amount'];
+    delete req.session.data[versionKey]['review-grant-option'];
+    delete req.session.data[versionKey]['review-grant-custom-amount'];
+    delete req.session.data[versionKey]['review-grant-additional-input'];
+    delete req.session.data[versionKey]['review-grant-hours'];
+    delete req.session.data[versionKey]['review-grant-minutes'];
+    delete req.session.data[versionKey]['review-grant-rate'];
+    delete req.session.data[versionKey]['review-grant-preview'];
+    delete req.session.data[versionKey]['review-grant-explanation'];
+    delete req.session.data[versionKey]['review-refusal-explanation'];
+    delete req.session.data[versionKey]['review-grant-errors'];
     delete req.session.data[versionKey]['expert-refuse-justification-errors'];
     delete req.session.data[versionKey]['expert-assessment-amount-errors'];
     delete req.session.data[versionKey]['expert-assessment-new-amount-errors'];
@@ -4744,14 +4776,17 @@ router.post('/expert-assessment/decision-handler', function (req, res) {
   const data = req.session.data[versionKey];
   const review = includePriorAuthorityReview ? findReview(data, data['expert-assessment-reference']) : null;
   if (review) {
-    const explanation = req.body['review-decision-explanation'];
-    const errors = validateReviewDecision(decision, explanation);
+    delete data['review-grant-details-confirmed'];
+    const explanation = req.body['review-refusal-explanation'];
+    const errors = decision === 'Grant' ? {} : validateReviewDecision(decision, explanation);
     if (Object.keys(errors).length) {
       data['expert-assessment-errors'] = errors;
       return res.redirect(basePath + '/expert-assessment/decision');
     }
-    data['review-decision-explanation'] = explanation.trim();
-    return res.redirect(basePath + '/expert-assessment/check-your-answers');
+    if (decision === 'Refuse') data['review-decision-explanation'] = explanation.trim();
+    return res.redirect(basePath + (decision === 'Grant'
+      ? '/expert-assessment/review-grant-details'
+      : '/expert-assessment/check-your-answers'));
   }
 
   const errors = {};
@@ -4887,18 +4922,161 @@ router.post('/expert-assessment/new-amount-handler', function (req, res) {
   res.redirect(basePath + '/expert-assessment/check-your-answers');
 });
 
+function hasConfirmedReviewGrant(data, review) {
+  const confirmed = data['review-grant-details-confirmed'];
+  return confirmed?.version === 3
+    && confirmed.reference === review.ref
+    && confirmed.option === data['review-grant-option']
+    && confirmed.amount === data['review-grant-amount']
+    && (confirmed.option !== 'custom' || (
+      confirmed.hours === data['review-grant-hours']
+      && confirmed.minutes === data['review-grant-minutes']
+      && confirmed.rate === data['review-grant-rate']
+      && confirmed.enteredAdditional === data['review-grant-additional-input']
+      && !validateReviewAdditionalAmount(data['review-grant-additional-input'], calculateReviewGrant(review).outstanding, confirmed.amount)
+    ))
+    && confirmed.explanation === data['review-decision-explanation'];
+}
+
+function getReviewGrantCalculation(data, review) {
+  const full = data['review-grant-option'] === 'full';
+  return calculateRevisedReviewGrant(review, {
+    hours: full ? review.expertHours : data['review-grant-hours'],
+    minutes: full ? review.expertMinutes : data['review-grant-minutes'],
+    rate: full ? review.expertRate : data['review-grant-rate']
+  });
+}
+
+router.get('/expert-assessment/review-grant-details', function (req, res) {
+  const data = req.session.data[versionKey];
+  const review = includePriorAuthorityReview ? findReview(data, data['expert-assessment-reference']) : null;
+  if (!review || data['expert-decision'] !== 'Grant') {
+    return res.redirect(basePath + '/expert-assessment/decision');
+  }
+  const errors = data['review-grant-errors'];
+  delete data['review-grant-errors'];
+  if (!data['review-grant-option'] && data['review-grant-amount'] && !errors?.option) {
+    data['review-grant-option'] = 'custom';
+  }
+  if (data['review-grant-hours'] === undefined) data['review-grant-hours'] = review.expertHours;
+  if (data['review-grant-minutes'] === undefined) data['review-grant-minutes'] = review.expertMinutes || '00';
+  if (data['review-grant-rate'] === undefined) data['review-grant-rate'] = review.expertRate;
+  const confirmed = data['review-grant-details-confirmed'];
+  if (data['review-grant-additional-input'] === undefined && confirmed?.version === 2 && confirmed.option === 'custom') {
+    data['review-grant-additional-input'] = confirmed.amount;
+  }
+  res.render('v6-v6/review-grant-details.njk', {
+    reference: review.ref,
+    priorAuthorityReview: review,
+    grantDetails: calculateReviewGrant(review),
+    remainingRequestedTime: getRemainingRequestedTime(review),
+    preview: data['review-grant-preview'],
+    errors
+  });
+});
+
+router.get(['/expert-assessment/review-grant-preview/:hours/:minutes/:rate', '/expert-assessment/review-grant-preview/:hours/:minutes/:rate/:additional'], function (req, res) {
+  const data = req.session.data[versionKey];
+  const review = includePriorAuthorityReview ? findReview(data, data['expert-assessment-reference']) : null;
+  if (!review || data['expert-decision'] !== 'Grant') {
+    return res.status(400).json({ error: 'The review assessment is not available' });
+  }
+  const inputs = [req.params.hours, req.params.minutes, req.params.rate];
+  if (req.params.additional !== undefined) inputs.push(req.params.additional);
+  if (inputs.some(value => !value.startsWith('v'))) {
+    return res.status(400).json({ error: 'Invalid calculation request' });
+  }
+  const result = calculateRevisedReviewGrant(review, {
+    hours: inputs[0].slice(1), minutes: inputs[1].slice(1), rate: inputs[2].slice(1)
+  }, { allowUnchanged: true });
+  const additional = inputs[3]?.slice(1);
+  if (additional !== undefined && additional.trim()) {
+    const original = result.details || calculateReviewGrant(review);
+    const error = validateReviewAdditionalAmount(additional, original.outstanding, result.details?.additionalShare);
+    if (error) result.errors.additional = error;
+  }
+  res.set('Cache-Control', 'no-store');
+  res.json(result);
+});
+
+router.post('/expert-assessment/review-grant-details-handler', function (req, res) {
+  const data = req.session.data[versionKey];
+  const review = includePriorAuthorityReview ? findReview(data, data['expert-assessment-reference']) : null;
+  if (!review || data['expert-decision'] !== 'Grant') {
+    return res.redirect(basePath + '/expert-assessment/decision');
+  }
+  const errors = {};
+  const option = req.body['review-grant-option'];
+  data['review-grant-option'] = option;
+  if (!['full', 'custom'].includes(option)) errors.option = 'Select how much to grant';
+  const calculation = errors.option ? null : getReviewGrantCalculation(data, review);
+  if (calculation) Object.assign(errors, calculation.errors);
+  const calculating = req.body['review-grant-action'] === 'calculate';
+  if (option === 'custom' && !calculating) {
+    const original = calculation?.details || calculateReviewGrant(review);
+    const additionalError = validateReviewAdditionalAmount(
+      req.body['review-grant-additional-input'], original.outstanding, calculation?.details?.additionalShare
+    );
+    if (additionalError) errors.additional = additionalError;
+  }
+  const explanationError = calculating ? null : validateReviewDecision('Grant', req.body['review-grant-explanation']).explanation;
+  if (explanationError) errors.explanation = explanationError;
+  if (Object.keys(errors).length) {
+    delete data['review-grant-details-confirmed'];
+    delete data['review-grant-preview'];
+    data['review-grant-errors'] = errors;
+    return res.redirect(basePath + '/expert-assessment/review-grant-details');
+  }
+  if (calculating) {
+    delete data['review-grant-details-confirmed'];
+    data['review-grant-preview'] = calculation.details;
+    return res.redirect(basePath + '/expert-assessment/review-grant-details#review-grant-calculation');
+  }
+  data['review-grant-preview'] = calculation.details;
+  data['review-grant-amount'] = calculation.details.additionalShare;
+  data['review-decision-explanation'] = req.body['review-grant-explanation'].trim();
+  delete data['review-grant-errors'];
+  data['review-grant-details-confirmed'] = {
+    version: 3,
+    reference: review.ref,
+    option,
+    hours: data['review-grant-hours'],
+    minutes: data['review-grant-minutes'],
+    rate: data['review-grant-rate'],
+    enteredAdditional: data['review-grant-additional-input'],
+    amount: data['review-grant-amount'],
+    explanation: data['review-decision-explanation']
+  };
+  res.redirect(basePath + '/expert-assessment/check-your-answers');
+});
+
 router.get('/expert-assessment/check-your-answers', function (req, res) {
   const data = req.session.data[versionKey];
   const review = includePriorAuthorityReview ? findReview(data, data['expert-assessment-reference']) : null;
   if (review) {
+    if (data['expert-decision'] === 'Grant' && !hasConfirmedReviewGrant(data, review)) {
+      return res.redirect(basePath + '/expert-assessment/review-grant-details');
+    }
     const errors = validateReviewDecision(data['expert-decision'], data['review-decision-explanation']);
     if (Object.keys(errors).length) {
+      if (data['expert-decision'] === 'Grant') {
+        data['review-grant-errors'] = errors;
+        return res.redirect(basePath + '/expert-assessment/review-grant-details');
+      }
       data['expert-assessment-errors'] = errors;
       return res.redirect(basePath + '/expert-assessment/decision');
     }
+    if (data['expert-decision'] === 'Grant') {
+      const calculation = getReviewGrantCalculation(data, review);
+      if (Object.keys(calculation.errors).length || calculation.details.additionalShare !== data['review-grant-amount']) {
+        data['review-grant-errors'] = Object.keys(calculation.errors).length ? calculation.errors : { amount: 'The calculated amount has changed. Check the grant details again' };
+        return res.redirect(basePath + '/expert-assessment/review-grant-details');
+      }
+    }
     return res.render('v6-v6/review-check-your-answers.njk', {
       reference: review.ref,
-      priorAuthorityReview: review
+      priorAuthorityReview: review,
+      grantDetails: data['expert-decision'] === 'Grant' ? getReviewGrantCalculation(data, review).details : null
     });
   }
   const requestedAmount = req.session.data[versionKey]['expert-requested-amount'];
@@ -4926,8 +5104,23 @@ router.post('/expert-assessment/submit-assessment', function (req, res) {
   if (review) {
     const errors = validateReviewDecision(decision, data['review-decision-explanation']);
     if (Object.keys(errors).length) {
+      if (decision === 'Grant') {
+        data['review-grant-errors'] = errors;
+        return res.redirect(basePath + '/expert-assessment/review-grant-details');
+      }
       data['expert-assessment-errors'] = errors;
       return res.redirect(basePath + '/expert-assessment/decision');
+    }
+    if (decision === 'Grant') {
+      const calculation = getReviewGrantCalculation(data, review);
+      if (Object.keys(calculation.errors).length || calculation.details.additionalShare !== data['review-grant-amount']) {
+        delete data['review-grant-details-confirmed'];
+        data['review-grant-errors'] = Object.keys(calculation.errors).length ? calculation.errors : { amount: 'The calculated amount has changed. Check the grant details again' };
+        return res.redirect(basePath + '/expert-assessment/review-grant-details');
+      }
+      if (!hasConfirmedReviewGrant(data, review)) {
+        return res.redirect(basePath + '/expert-assessment/review-grant-details');
+      }
     }
   }
 

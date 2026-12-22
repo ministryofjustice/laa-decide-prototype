@@ -77,7 +77,7 @@
       {% set errorList = (errorList.push({ text: errors.decision, href: "#expert-decision" }), errorList) %}
     {% endif %}
     {% if errors and errors.explanation %}
-      {% set errorList = (errorList.push({ text: errors.explanation, href: "#review-decision-explanation" }), errorList) %}
+      {% set errorList = (errorList.push({ text: errors.explanation, href: "#review-refusal-explanation" }), errorList) %}
     {% endif %}
     {% if errorList.length %}
       {{ govukErrorSummary({
@@ -111,6 +111,23 @@
       }) }}
     {% endif %}
 
+    {% if priorAuthorityReview %}
+      {% set refusalExplanationHtml %}
+        {{ govukCharacterCount({
+          name: "review-refusal-explanation",
+          id: "review-refusal-explanation",
+          maxlength: 10000,
+          rows: 5,
+          label: {
+            text: "Explain your decision",
+            classes: "govuk-label--m"
+          },
+          hint: { text: "We will share this with the provider. You will also find this saved in the application history." },
+          value: data['review-refusal-explanation'] or (data['review-decision-explanation'] if data['expert-decision'] == 'Refuse'),
+          errorMessage: { text: errors.explanation } if errors and errors.explanation else null
+        }) }}
+      {% endset %}
+    {% endif %}
     <form action="{{ journeyBase }}/expert-assessment/decision-handler" method="post" novalidate>
       {{ govukRadios({
         name: "expert-decision",
@@ -132,28 +149,11 @@
           {
             value: "Refuse",
             text: "Refuse",
-            checked: data['expert-decision'] == 'Refuse'
+            checked: data['expert-decision'] == 'Refuse',
+            conditional: { html: refusalExplanationHtml } if priorAuthorityReview else null
           }
         ]
       }) }}
-
-      {% if priorAuthorityReview %}
-        <div id="review-explanation-container">
-          {{ govukCharacterCount({
-            name: "review-decision-explanation",
-            id: "review-decision-explanation",
-            maxlength: 10000,
-            rows: 5,
-            label: {
-              text: "Explain your decision",
-              classes: "govuk-label--m"
-            },
-            hint: { text: "We will share this with the provider. You will also find this saved in the application history." },
-            value: data['review-decision-explanation'],
-            errorMessage: { text: errors.explanation } if errors and errors.explanation else null
-          }) }}
-        </div>
-      {% endif %}
 
       {{ govukButton({
         text: "Continue" if priorAuthorityReview else "Save and continue"
@@ -168,14 +168,6 @@
     (function () {
       const decisionRadios = document.querySelectorAll('input[name="expert-decision"]');
       if (!decisionRadios.length) return;
-
-      const explanationContainer = document.getElementById('review-explanation-container');
-      function updateExplanationVisibility() {
-        if (explanationContainer) {
-          explanationContainer.hidden = !Array.from(decisionRadios).some(radio => radio.checked);
-        }
-      }
-      updateExplanationVisibility();
 
       function clearVisibleErrors() {
         const errorSummary = document.querySelector('.govuk-error-summary');
@@ -202,7 +194,6 @@
 
       decisionRadios.forEach(function (radio) {
         radio.addEventListener('change', clearVisibleErrors);
-        radio.addEventListener('change', updateExplanationVisibility);
       });
     })();
   </script>

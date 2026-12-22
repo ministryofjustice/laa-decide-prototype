@@ -1,0 +1,44 @@
+<h2 class="govuk-heading-m">Outcome of prior authority review {{ reviewNumber }}</h2>
+<div class="govuk-summary-card" id="review-{{ reviewNumber }}-outcome">
+  <div class="govuk-summary-card__title-wrapper">
+    <h3 class="govuk-summary-card__title">Review {{ reviewNumber }} outcome</h3>
+  </div>
+  <div class="govuk-summary-card__content">
+    <dl class="govuk-summary-list govuk-!-margin-bottom-0">
+      <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Decision explanation</dt>
+        <dd class="govuk-summary-list__value">{{ outcome.decisionExplanation }}</dd>
+      </div>
+      <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Decision date</dt>
+        <dd class="govuk-summary-list__value">{{ outcome.decisionDate }}</dd>
+      </div>
+      <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Status</dt>
+        <dd class="govuk-summary-list__value">
+          {{ govukTag({ text: outcome.status, classes: "govuk-tag--green" if outcome.status == "Granted" else "govuk-tag--red" }) }}
+        </dd>
+      </div>
+      {% if outcome.grantDetails %}
+        {% if outcome.grantDetails.approvedHours %}
+          <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Total approved hours after this review</dt>
+            <dd class="govuk-summary-list__value">{{ outcome.grantDetails.approvedHours }} hours {{ outcome.grantDetails.approvedMinutes }} minutes</dd>
+          </div>
+          <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Approved hourly rate after this review</dt>
+            <dd class="govuk-summary-list__value">£{{ outcome.grantDetails.approvedRate }}</dd>
+          </div>
+        {% endif %}
+        <div class="govuk-summary-list__row">
+          <dt class="govuk-summary-list__key">{{ 'Additional amount granted for this prior authority' if priorAuthorityReview.apportioned else 'Additional amount granted' }}</dt>
+          <dd class="govuk-summary-list__value">£{{ outcome.grantDetails.additionalShare }}</dd>
+        </div>
+        <div class="govuk-summary-list__row">
+          <dt class="govuk-summary-list__key">{{ 'Amount for this prior authority after this review' if priorAuthorityReview.apportioned else 'Total amount after this review' }}</dt>
+          <dd class="govuk-summary-list__value">£{{ outcome.grantDetails.totalShareAfterReview }}</dd>
+        </div>
+      {% endif %}
+    </dl>
+  </div>
+</div>

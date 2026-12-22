@@ -1,0 +1,23 @@
+{% extends "v6-v5/expert-assessment/decision.njk" %}
+
+{% block pageTitle %}Assessment unavailable - GOV.UK{% endblock %}
+
+{% block beforeContent %}
+  {{ govukPhaseBanner({
+    tag: { text: "Beta" },
+    html: 'This is a new service – your <a class="govuk-link" href="#">feedback</a> helps us to improve it.'
+  }) }}
+{% endblock %}
+
+{% block content %}
+  <div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+      <h1 class="govuk-heading-l">We cannot find this assessment</h1>
+      <p class="govuk-body">Your session may have expired or the prototype may have restarted.</p>
+      <p class="govuk-body">Check the application before starting your decision again.</p>
+      <p class="govuk-body"><a class="govuk-link" href="{{ journeyBase }}/yourlist">Go to your list</a> or <a class="govuk-link" href="{{ journeyBase }}/open-applications">open applications</a>.</p>
+    </div>
+  </div>
+{% endblock %}
+
+{% block pageScripts %}{% endblock %}
