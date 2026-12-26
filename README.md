@@ -42,6 +42,9 @@ one completed mock review and a second review awaiting a decision. Each can be f
 assigned to Your list and found through Search. Version 6 uses separate session
 data, leaving Version 5 unchanged. Assigned reviews leave Open applications;
 decided reviews remain available through Search rather than being reset.
+From Your list, Assigned to others lets the caseworker search mock colleagues by
+name or email and transfer an application to their own list. The transfer removes
+it from the colleague's list and records the assignment in application history.
 Returning to or refreshing Open applications tops up the PA review pool to at
 least three unassigned, undecided reviews. Replacements use new case references
 and include their own granted initial application, refused or reduced-grant prior authority,
@@ -57,7 +60,8 @@ Opening the review selects the Prior authority tab. Review details, the provider
 reason and new evidence appear above the original request, expert costs
 and original evidence. While the review is undecided, a short banner shows the
 original decision date and reason category. It disappears when the review is decided;
-the full original decision remains in Review details. Evidence opens local mock
+the top status then shows Granted on review or Refused on review across the application tabs.
+The full original decision remains in Review details. Evidence opens local mock
 documents in a new tab.
 Each review shares its original application's reference; the initial legal aid
 grant and original PA decision remain unchanged. Reloading an undecided review's

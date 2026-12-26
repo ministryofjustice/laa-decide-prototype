@@ -1,4 +1,4 @@
-{% extends "v6/my-applications.html" %}
+{% extends colleagueListLayout or "v6/my-applications.html" %}
 {% from "govuk/components/error-summary/macro.njk" import govukErrorSummary %}
 
 {% block head %}
@@ -33,15 +33,15 @@
       <h1 class="govuk-heading-xl">{{ pageTitle }}</h1>
       <nav class="moj-sub-navigation" aria-label="Work lists">
         <ul class="moj-sub-navigation__list">
-          <li class="moj-sub-navigation__item"><a class="moj-sub-navigation__link" href="/v6/yourlist">Your list</a></li>
-          <li class="moj-sub-navigation__item"><a class="moj-sub-navigation__link" aria-current="page" href="/v6/assigned-to-others">Assigned to others</a></li>
+          <li class="moj-sub-navigation__item"><a class="moj-sub-navigation__link" href="{{ colleagueJourneyBase or '/v6' }}/yourlist">Your list</a></li>
+          <li class="moj-sub-navigation__item"><a class="moj-sub-navigation__link" aria-current="page" href="{{ colleagueJourneyBase or '/v6' }}/assigned-to-others">Assigned to others</a></li>
         </ul>
       </nav>
 
       {% if error %}
         {{ govukErrorSummary({ titleText: "There is a problem", errorList: [{ text: error, href: "#caseworker" }] }) }}
       {% endif %}
-      <form method="get" action="/v6/assigned-to-others">
+      <form method="get" action="{{ colleagueJourneyBase or '/v6' }}/assigned-to-others">
         <div class="govuk-form-group{% if error %} govuk-form-group--error{% endif %}">
           <h2 class="govuk-heading-s">Search by caseworker name or email</h2>
           <label class="govuk-label" for="caseworker">Caseworker details</label>
@@ -75,13 +75,13 @@
             <tbody class="govuk-table__body">
               {% for app in applications %}
                 <tr class="govuk-table__row">
-                  <td class="govuk-table__cell"><a class="govuk-link" href="/v6/application/{{ app.ref }}{% if app.isPriorAuthority %}?isPriorAuthority=true#prior-authority{% endif %}">{{ app.ref }}</a></td>
+                  <td class="govuk-table__cell"><a class="govuk-link" href="{{ colleagueJourneyBase or '/v6' }}/application/{{ app.ref }}{% if app.isPriorAuthority %}?isPriorAuthority=true#prior-authority{% endif %}">{{ app.ref }}</a></td>
                   <td class="govuk-table__cell">{{ app.submitted }}</td>
                   <td class="govuk-table__cell">{% if app.isPriorAuthority %}Prior authority<br><strong>{{ app.priorAuthorityType }}</strong>{% else %}{{ app.type }}{% endif %}</td>
                   <td class="govuk-table__cell">{{ app.delegatedFunctions }}</td>
                   <td class="govuk-table__cell"><strong>{{ app.matterType.title }}</strong><br>{{ app.matterType.subtext }}</td>
                   <td class="govuk-table__cell">
-                    <form method="post" action="/v6/assigned-to-others/assign">
+                    <form method="post" action="{{ colleagueJourneyBase or '/v6' }}/assigned-to-others/assign">
                       <input type="hidden" name="reference" value="{{ app.ref }}">
                       <input type="hidden" name="isPriorAuthority" value="{{ 'true' if app.isPriorAuthority else 'false' }}">
                       <input type="hidden" name="caseworker" value="{{ colleague.name }}">

@@ -141,6 +141,11 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.deepEqual(refreshedRows, startingRows, 'Expanding the sample does not regenerate applications on refresh');
     const reviewRow = (html, reference = 'L-HMOR-MRS1') => html.match(new RegExp('<tr\\b[^>]*>(?:(?!</tr>)[\\s\\S])*' + reference + '[\\s\\S]*?</tr>'))?.[0];
     const summaryValue = (html, label) => html.match(new RegExp('<dt[^>]*>\\s*' + label + '\\s*</dt>\\s*<dd[^>]*>([\\s\\S]*?)</dd>'))?.[1].replace(/\s+/g, ' ').trim();
+    const statusTag = (html, id) => {
+      const tag = html.match(new RegExp('<div id="' + id + '"[^>]*>[\\s\\S]*?</div>'))?.[0];
+      assert.ok(tag, `${id} is present`);
+      return tag;
+    };
     assert.match(reviewRow(versionSixOpenApplications), /Prior authority<br><strong>Review<\/strong>/);
     for (const label of ['Show filter', 'Delegated Functions', 'Matter type', 'Assign to your list', 'Initial application', 'Add proceedings', 'Prior authority']) {
       assert.ok(versionSixOpenApplications.includes(label), `Version 6 retains ${label}`);
@@ -149,6 +154,56 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.match(versionSixOpenApplications, /fetch\('\/v6-v6\/add-application\//);
     assert.doesNotMatch(versionSixOpenApplications, /\/v6-v5\//);
     assert.match(versionSixOpenApplications, /M-MDDT-WBYS/);
+    const reviewSessionCookies = new Map(cookies);
+    cookies.clear();
+    await signIn('local-test-password');
+    const emptyWorkList = await (await request('/v6-v6/yourlist')).text();
+    assert.match(emptyWorkList, /href="\/v6-v6\/assigned-to-others"/);
+    assert.match(emptyWorkList, /View open applications/);
+    assert.doesNotMatch(await (await request('/v6-v5/yourlist')).text(), /assigned-to-others/);
+    assert.equal((await request('/v6-v5/assigned-to-others')).status, 404);
+    const otherLists = await (await request('/v6-v6/assigned-to-others')).text();
+    assert.match(otherLists, /Search other work list/);
+    assert.match(otherLists, /Darren Horne - darren\.horne@justice\.gov\.uk/);
+    assert.match(otherLists, /role="listbox"/);
+    assert.match(await (await request('/v6-v6/assigned-to-others?caseworker=Unknown')).text(), /Select a caseworker from the list/);
+    assert.match(await (await request('/v6-v6/assigned-to-others?caseworker=Sarah%20Johnson')).text(), /There are currently no cases in this list/);
+    const darrenList = await (await request('/v6-v6/assigned-to-others?caseworker=darren.horne%40justice.gov.uk')).text();
+    assert.match(darrenList, /Darren Horne&#39;s list|Darren Horne's list/);
+    assert.match(darrenList, /W-YOB-I01/);
+    assert.match(darrenList, /action="\/v6-v6\/assigned-to-others\/assign"/);
+    assert.doesNotMatch(await (await request('/v6-v6/open-applications')).text(), /W-YOB-I01/);
+    assert.match(await (await request('/v6-v6/search?reference=W-YOB-I01')).text(), /W-YOB-I01/);
+    const colleagueDetails = await (await request('/v6-v6/application/W-YOB-I01')).text();
+    assert.match(colleagueDetails, /Assigned to:<\/strong>\s*Darren Horne/);
+    assert.doesNotMatch(colleagueDetails, /id="addToListForm"/);
+    assert.match(colleagueDetails, /assigned-to-others\?caseworker=Darren/);
+    assert.equal((await request('/v6-v6/add-application/W-YOB-I01?isPriorAuthority=false')).status, 409);
+    const colleagueDecision = await request('/v6-v6/decision-start?ref=W-YOB-I01');
+    assert.equal(colleagueDecision.status, 403);
+    assert.match(await colleagueDecision.text(), /This case is assigned to Darren Horne/);
+    const transfer = async (caseworker, reference) => request('/v6-v6/assigned-to-others/assign', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ caseworker, reference, isPriorAuthority: 'false' })
+    });
+    assert.equal((await transfer('Unknown', 'W-YOB-I01')).status, 400);
+    assert.equal((await transfer('Sarah Johnson', 'W-YOB-I01')).status, 404);
+    const moved = await transfer('Darren Horne', 'W-YOB-I01');
+    assert.equal(moved.headers.get('location'), '/v6-v6/assigned-to-others?caseworker=Darren%20Horne');
+    const movedList = await (await request(moved.headers.get('location'))).text();
+    assert.match(movedList, /You assigned this application W-YOB-I01 to your work list/);
+    assert.doesNotMatch(applicationRows(movedList).join(''), /W-YOB-I01/);
+    assert.doesNotMatch(applicationRows(await (await request(moved.headers.get('location'))).text()).join(''), /W-YOB-I01/);
+    assert.match(await (await request('/v6-v6/yourlist')).text(), /W-YOB-I01/);
+    assert.equal((await transfer('Darren Horne', 'W-YOB-I01')).status, 404);
+    const transferredDetails = await (await request('/v6-v6/application/W-YOB-I01')).text();
+    assert.match(transferredDetails, /Assigned to:<\/strong>\s*Joann Barton/);
+    assert.match(transferredDetails, /Assigned from Darren Horne/);
+    assert.equal((await request('/v6-v6/decision-start?ref=W-YOB-I01')).status, 302);
+    assert.match(await (await request('/v6-v6/yourlist')).text(), /W-YOB-I01/);
+    assert.doesNotMatch(await (await request('/v6-v5/yourlist')).text(), /W-YOB-I01/);
+    cookies.clear();
+    for (const [name, value] of reviewSessionCookies) cookies.set(name, value);
     const filteredReviews = await (await request('/v6-v6/open-applications?applicationType=prior-authority-review')).text();
     assert.ok(reviewRow(filteredReviews));
     const filteredReviewRows = filteredReviews.match(/<tbody\b[\s\S]*?<\/tbody>/)?.[0];
@@ -638,6 +693,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     const secondReviewReference = 'L-OLAW-LAW1';
     assert.match(reviewRow(filteredReviews, secondReviewReference), /Prior authority<br><strong>Review<\/strong>/);
     const pendingSecondReview = await (await request('/v6-v6/application/' + secondReviewReference)).text();
+    assert.doesNotMatch(statusTag(pendingSecondReview, 'page-status-tag'), /on review/);
     assert.match(pendingSecondReview, /id="review-1-outcome"/);
     assert.doesNotMatch(pendingSecondReview, /id="review-2-outcome"/);
     assert.match(pendingSecondReview, /The evidence provided did not justify the preparation time requested/);
@@ -655,11 +711,15 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal((await postReview('submit-assessment', {})).headers.get('location'), '/v6-v6/expert-assessment/confirmation');
     const completedSecondReview = await (await request('/v6-v6/application/' + secondReviewReference)).text();
     assert.match(completedSecondReview.match(/id="prior-authority-status-tag-template"[\s\S]*?<\/div>/)?.[0], /Refused on review/);
+    for (const id of ['page-status-tag', 'initial-status-tag-template', 'prior-authority-status-tag-template']) {
+      assert.match(statusTag(completedSecondReview, id), /govuk-tag--red">\s*Refused on review/);
+    }
     assert.ok(completedSecondReview.indexOf('id="review-2-outcome"') < completedSecondReview.indexOf('id="review-1-outcome"'));
     assert.ok(completedSecondReview.indexOf('id="review-1-outcome"') < completedSecondReview.indexOf('id="original-prior-authority-outcome"'));
     assert.match(completedSecondReview, /The further evidence does not justify the requested hours/);
     assert.match(completedSecondReview, /The evidence provided did not justify the preparation time requested/);
     const reloadedSecondReview = await (await request('/v6-v6/application/' + secondReviewReference)).text();
+    assert.match(statusTag(reloadedSecondReview, 'page-status-tag'), /Refused on review/);
     assert.match(reloadedSecondReview, /id="review-2-outcome"/);
     assert.match(reloadedSecondReview, /id="review-1-outcome"/);
     assert.match(reloadedSecondReview, /The further evidence does not justify the requested hours/);
@@ -685,9 +745,16 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     }
     const combinedTypes = await (await request('/v6-v6/open-applications?applicationType=initial&applicationType=prior-authority-review')).text();
     assert.ok(reviewRow(combinedTypes));
+    for (const version of ['v6-v6', 'v6-v5']) {
+      const ordinaryApplication = await (await request(`/${version}/application/M-MDDT-WBYS`)).text();
+      for (const id of ['page-status-tag', 'initial-status-tag-template', 'prior-authority-status-tag-template']) {
+        assert.doesNotMatch(statusTag(ordinaryApplication, id), /on review/);
+      }
+    }
     const unassignedReview = await request('/v6-v6/application/L-HMOR-MRS1');
     assert.equal(unassignedReview.status, 200);
     const unassignedReviewHtml = await unassignedReview.text();
+    assert.doesNotMatch(statusTag(unassignedReviewHtml, 'page-status-tag'), /on review/);
     assert.match(refusalBanner(unassignedReviewHtml), /This prior authority was refused on 16 May 2026\. Refusal reason:/);
     const assignForm = unassignedReviewHtml.match(/<form id="addToListForm"[\s\S]*?<\/form>/)?.[0];
     assert.match(assignForm, /Assign to your list/);
@@ -710,6 +777,8 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     const reviewDetails = await request('/v6-v6/application/L-HMOR-MRS1');
     assert.equal(reviewDetails.status, 200);
     const reviewHtml = await reviewDetails.text();
+    assert.match(statusTag(reviewHtml, 'page-status-tag'), /In progress/);
+    assert.doesNotMatch(statusTag(reviewHtml, 'page-status-tag'), /on review/);
     assert.match(refusalBanner(reviewHtml), /refused on 16 May 2026/);
     for (const label of ['Application details', 'People', 'Application history', 'Prior authority review', 'Reason for review', 'Decision being reviewed', 'Refused 16 May 2026', 'Request details', 'Expert details', 'Expert cost', 'New_evidence_report.pdf']) {
       assert.ok(reviewHtml.includes(label), `Review details show ${label}`);
@@ -823,6 +892,9 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal(refusalBanner(completedReviewHtml), undefined);
     assert.equal(summaryValue(completedReviewHtml, 'Decision being reviewed'), summaryValue(reviewHtml, 'Decision being reviewed'));
     assert.match(completedReviewHtml.match(/<div id="prior-authority-status-tag-template"[\s\S]*?<\/div>/)?.[0], /Granted on review/);
+    for (const id of ['page-status-tag', 'initial-status-tag-template', 'prior-authority-status-tag-template']) {
+      assert.match(statusTag(completedReviewHtml, id), /govuk-tag--green">\s*Granted on review/);
+    }
     assert.match(completedReviewHtml, /The additional evidence justifies the requested expert report/);
     assert.match(completedReviewHtml.match(/id="prior-authority"[\s\S]*?id="application-history"/)?.[0], /govuk-tag--red">\s*Refused/);
     assert.equal(reviewRow(await (await request('/v6-v6/yourlist')).text()), undefined);
@@ -881,6 +953,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     assert.equal(refusedReview.headers.get('location'), '/v6-v6/expert-assessment/check-your-answers');
     await postReview('submit-assessment', {});
     const refusedReviewHtml = await (await request('/v6-v6/application/L-HMOR-MRS1')).text();
+    assert.match(statusTag(refusedReviewHtml, 'page-status-tag'), /govuk-tag--red">\s*Refused on review/);
     assert.equal(refusalBanner(refusedReviewHtml), undefined);
     assert.ok(summaryValue(refusedReviewHtml, 'Decision being reviewed'));
     assert.match(refusedReviewHtml, /The new evidence does not justify the requested preparation time/);
@@ -898,6 +971,7 @@ test('one branded Kit sign-in protects direct links and preserves casework on si
     await signIn('local-test-password');
     assert.equal((await request('/v6-v6/open-applications')).status, 200);
     const retainedReview = await (await request('/v6-v6/application/L-HMOR-MRS1')).text();
+    assert.match(statusTag(retainedReview, 'page-status-tag'), /Refused on review/);
     assert.match(retainedReview, /The new evidence does not justify the requested preparation time/);
     assert.match(retainedReview, /Internal review follow-up note/);
     cookies.clear();

@@ -90,7 +90,16 @@
       {% endif %}
 
       <h1 class="govuk-heading-xl govuk-!-margin-bottom-6">Your list</h1>
-      <p class="govuk-body govuk-!-margin-top--4 govuk-!-margin-bottom-5">{{ applications.length if applications else 0 }} cases</p>
+      {% if includePriorAuthorityReview %}
+        {{ govukButton({ text: "View open applications", href: journeyBase ~ "/open-applications" }) }}
+        <nav class="moj-sub-navigation" aria-label="Work lists">
+          <ul class="moj-sub-navigation__list">
+            <li class="moj-sub-navigation__item"><a class="moj-sub-navigation__link" aria-current="page" href="{{ journeyBase }}/yourlist">Your list</a></li>
+            <li class="moj-sub-navigation__item"><a class="moj-sub-navigation__link" href="{{ journeyBase }}/assigned-to-others">Assigned to others</a></li>
+          </ul>
+        </nav>
+      {% endif %}
+      <p class="govuk-body {{ 'govuk-!-margin-top-0' if includePriorAuthorityReview else 'govuk-!-margin-top--4' }} govuk-!-margin-bottom-5">{{ applications.length if applications else 0 }} cases</p>
 
       {% if applications and applications.length > 0 %}
         <table class="govuk-table" data-module="govuk-table">

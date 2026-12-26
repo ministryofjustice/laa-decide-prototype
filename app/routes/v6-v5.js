@@ -8,6 +8,7 @@ const { sortApplicationsBySubmittedDate } = require('../services/application.ser
 const { ensureTestingScenarios, resetCompletedLouiseScenario, documents: testingScenarioDocuments, references: testingScenarioReferences } = require('../services/v5-testing-scenarios')
 const { groupRedeterminationApplications, getRedeterminationsForReference: getRedeterminationsFromData } = require('../services/group-redetermination-applications')
 const { ensurePriorAuthorityReview, ensureOpenPriorAuthorityReviews, findReview, randomizeReviewReason, validateReviewDecisionChoice, validateReviewDecision, calculateReviewGrant, validateReviewGrantAmount, calculateRevisedReviewGrant, getRemainingRequestedTime } = require('../services/v6-prior-authority-review')
+const { currentCaseworker, colleagues, ensureColleagueLists, findColleague } = require('../services/consolidated-colleague-lists')
 
 function createRouter({ versionKey = 'v6-v5', basePath = '/v6-v5', includePriorAuthorityReview = false } = {}) {
 const router = govukPrototypeKit.requests.setupRouter()
@@ -17,7 +18,10 @@ router.use(function(req, res, next) {
   req.session.data = req.session.data || {};
   const versionData = req.session.data[versionKey] || (req.session.data[versionKey] = {});
   ensureTestingScenarios(versionData);
-  if (includePriorAuthorityReview) ensurePriorAuthorityReview(versionData);
+  if (includePriorAuthorityReview) {
+    ensurePriorAuthorityReview(versionData);
+    ensureColleagueLists(versionData);
+  }
   if (req.method === 'GET' && req.accepts('html')) {
     const journey = req.path.match(/^\/application\/([^/]+)\/redeterminations(?:\/|$)/);
     const application = req.path.match(/^\/application\/([^/]+)\/?$/);
@@ -37,6 +41,24 @@ router.use(function(req, res, next) {
   res.locals.navigationBase = isStandalonePrototype ? basePath : '/v6';
   res.locals.isStandalonePrototype = isStandalonePrototype;
   res.locals.includePriorAuthorityReview = includePriorAuthorityReview;
+  if (includePriorAuthorityReview) {
+    const initialDecisionPaths = [
+      '/decision-start', '/overall-decision', '/overall-decision-error', '/decision-check',
+      '/grant-certificate-date', '/grant-date-submit', '/refuse-reason', '/refuse-submit',
+      '/refuse-decision-submit', '/check-answers', '/check-answers-submit'
+    ];
+    if (initialDecisionPaths.includes(req.path)) {
+      const reference = req.path === '/decision-start' ? req.query.ref : versionData['decision-reference'];
+      const colleagueApplication = versionData['consolidated-colleague-applications-v6'].find(app =>
+        app.ref === reference && !app.isPriorAuthority && !app.isRedetermination && !app.isPriorAuthorityReview);
+      if (colleagueApplication) {
+        return res.status(403).render('v6/colleague-decision-blocked.njk', {
+          reference, colleague: colleagueApplication.caseworker,
+          colleagueListLayout: 'v6-v5/my-applications.html', colleagueJourneyBase: basePath
+        });
+      }
+    }
+  }
   if (includePriorAuthorityReview && req.path.startsWith('/expert-assessment/')) {
     const assessmentRoutes = [
       '/expert-assessment/decision', '/expert-assessment/decision-handler',
@@ -2150,7 +2172,59 @@ router.get('/yourlist', function(req, res) {
   });
 });
 
+router.get('/assigned-to-others', function(req, res) {
+  if (!includePriorAuthorityReview) return res.status(404).send('Page not found');
+  const data = req.session.data[versionKey];
+  const query = typeof req.query.caseworker === 'string' ? req.query.caseworker.trim() : '';
+  const colleague = findColleague(query);
+  const success = data['colleague-assignment-success'];
+  delete data['colleague-assignment-success'];
+  res.render('v6/assigned-to-others.njk', {
+    pageTitle: colleague ? `${colleague.name}'s list` : 'Search other work list',
+    colleagueListLayout: 'v6-v5/my-applications.html',
+    colleagueJourneyBase: basePath,
+    colleagues, colleague, query,
+    error: query && !colleague ? 'Select a caseworker from the list' : null,
+    applications: colleague ? sortApplicationsBySubmittedDate(data['consolidated-colleague-applications-v6'].filter(app => app.caseworker === colleague.name)) : [],
+    success: success && colleague && success.colleague === colleague.name ? success : null
+  });
+});
+
+router.post('/assigned-to-others/assign', function(req, res) {
+  if (!includePriorAuthorityReview) return res.status(404).send('Page not found');
+  const data = req.session.data[versionKey];
+  const colleague = findColleague(req.body.caseworker);
+  if (!colleague) return res.status(400).send('Select a valid caseworker');
+  const applications = data['consolidated-colleague-applications-v6'];
+  const index = applications.findIndex(app => app.ref === req.body.reference
+    && Boolean(app.isPriorAuthority) === (req.body.isPriorAuthority === 'true')
+    && app.caseworker === colleague.name);
+  if (index === -1) return res.status(404).send('Application is not in this caseworker’s list');
+  const application = applications[index];
+  const assigned = data['assigned-applications'] || (data['assigned-applications'] = []);
+  const variant = applicationVariantKey(application);
+  if (assigned.some(app => applicationVariantKey(app) === variant)) {
+    return res.status(409).send('Application is already in your list');
+  }
+  applications.splice(index, 1);
+  application.caseworker = currentCaseworker;
+  application.assignedFromColleague = colleague.name;
+  assigned.push(application);
+  for (const key of ['open-applications-all', 'open-applications']) {
+    if (data[key]) data[key] = data[key].filter(app => applicationVariantKey(app) !== variant);
+  }
+  recordApplicationReceived(req, application);
+  addHistoryEvent(req, application.ref, 'Application assigned to ' + currentCaseworker, currentCaseworker,
+    `Assigned from ${colleague.name}'s list.`);
+  data['colleague-assignment-success'] = { reference: application.ref, colleague: colleague.name };
+  res.redirect(basePath + '/assigned-to-others?caseworker=' + encodeURIComponent(colleague.name));
+});
+
 router.get('/add-application/:reference', function(req, res) {
+  if (includePriorAuthorityReview && req.session.data[versionKey]['consolidated-colleague-applications-v6'].some(app =>
+    app.ref === req.params.reference && (!req.query.isPriorAuthority || Boolean(app.isPriorAuthority) === (req.query.isPriorAuthority === 'true')))) {
+    return res.status(409).send('This application is assigned to another caseworker. Use Assigned to others to assign it to your list.');
+  }
   if (!req.session.data[versionKey]['assigned-applications']) {
     req.session.data[versionKey]['assigned-applications'] = [];
   }
@@ -2720,6 +2794,9 @@ router.get('/search', function(req, res) {
       });
     }
     if (includePriorAuthorityReview) {
+      for (const application of req.session.data[versionKey]['consolidated-colleague-applications-v6']) {
+        if (!uniqueApps[application.ref]) uniqueApps[application.ref] = application;
+      }
       for (const application of [
         ...(req.session.data[versionKey]['open-applications-all'] || []),
         ...(req.session.data[versionKey]['completed-applications'] || []),
@@ -3878,11 +3955,17 @@ router.get('/application/:reference', function(req, res) {
     randomizeReviewReason(req.session.data[versionKey], reference);
   }
   const reviewApplication = includePriorAuthorityReview ? findReview(req.session.data[versionKey], reference) : null;
+  const colleagueApplication = includePriorAuthorityReview
+    ? req.session.data[versionKey]['consolidated-colleague-applications-v6'].find(app =>
+      app.ref === reference && Boolean(app.isPriorAuthority) === requestedPriorAuthority
+      && Boolean(app.isRedetermination) === requestedRedetermination)
+    : null;
   const applicationCollections = [
     req.session.data[versionKey]['assigned-applications'] || [],
     req.session.data[versionKey]['completed-applications'] || [],
     req.session.data[versionKey]['open-applications'] || [],
-    req.session.data[versionKey]['open-applications-all'] || []
+    req.session.data[versionKey]['open-applications-all'] || [],
+    ...(includePriorAuthorityReview ? [req.session.data[versionKey]['consolidated-colleague-applications-v6']] : [])
   ];
 
   function findApplicationVariant(isPriorAuthority, isRedetermination = false) {
@@ -4133,9 +4216,9 @@ router.get('/application/:reference', function(req, res) {
   const statusApplication = reviewApplication || (requestedRedetermination
     ? resolvedInitialApplicationData
     : requestedPriorAuthority && resolvedInitialApplicationData && !isLateLinkedCase ? resolvedInitialApplicationData : application);
-  const isStatusApplicationAssigned = reviewApplication ? isAssigned : requestedRedetermination || (requestedPriorAuthority && resolvedInitialApplicationData && !isLateLinkedCase)
+  const isStatusApplicationAssigned = Boolean(colleagueApplication) || (reviewApplication ? isAssigned : requestedRedetermination || (requestedPriorAuthority && resolvedInitialApplicationData && !isLateLinkedCase)
     ? isInitialApplicationAssigned
-    : isAssigned;
+    : isAssigned);
 
   // Convert app-history to historyEvents format for template
   let historyEvents = [];
@@ -4193,6 +4276,7 @@ router.get('/application/:reference', function(req, res) {
     initialApplication: resolvedInitialApplicationData,
     priorAuthorityApplication: priorAuthorityApplicationData,
     priorAuthorityReview: reviewApplication,
+    colleagueApplication: colleagueApplication,
     statusApplication: statusApplication,
     hasLinkedCases: hasLinkedCases,
     linkedCases: linkedCasesForView,
